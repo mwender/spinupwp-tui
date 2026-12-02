@@ -87,6 +87,14 @@ function saveProposal(p: Proposal, dir = proposalsDir()): void {
   writeFileSync(proposalPath(p.id, dir), JSON.stringify(p, null, 2) + "\n")
 }
 
+// The proposal and the ledger are both in the SpinupTUI folder's repository,
+// so their commits run one after the other: run together, one hit git's
+// index lock and the proposal's new status was left uncommitted (seen live).
+async function recordBoth(proposalMessage: string, ledgerMessage: string, ctx: { ledgerPath?: string }): Promise<void> {
+  await commitProposals(proposalMessage)
+  if (!ctx.ledgerPath) await commitLedger(ledgerMessage)
+}
+
 // Commits the proposals with the SpinupTUI folder, when that folder is in git.
 async function commitProposals(message: string): Promise<string | null> {
   const dir = proposalsDir()
@@ -354,7 +362,7 @@ export async function applyProposal(id: string, hash: string, todo: Todo | undef
     const failed: Proposal = { ...p, status: "failed", error: w.message }
     saveProposal(failed, ctx.dir)
     appendEvent(p.todoId, { event: "comment", text: `Samurai couldn't apply ${p.template} (proposal ${p.id}): ${w.message} The gate kept the previous config.` } as never, ctx.by, now(), ctx.ledgerPath)
-    await Promise.all([commitProposals(`samurai: ${p.todoId} failed (${p.id})`), ctx.ledgerPath ? null : commitLedger(`todos: ${p.todoId} samurai failed`)])
+    await recordBoth(`samurai: ${p.todoId} failed (${p.id})`, `todos: ${p.todoId} samurai failed`, ctx)
     return { ok: false, reason: "deploy_failed", message: `nginx refused the change, so nothing changed on the server: ${w.message}`, proposal: failed }
   }
 
@@ -368,7 +376,7 @@ export async function applyProposal(id: string, hash: string, todo: Todo | undef
     const failed: Proposal = { ...p, status: "failed", commit: w.commit, verification, error: `verification failed: ${why}${back.ok ? "" : `; the rollback failed too: ${back.message}`}` }
     saveProposal(failed, ctx.dir)
     appendEvent(p.todoId, { event: "comment", text: `Samurai applied ${p.template} (proposal ${p.id}), but a check from outside failed (${why}), so it rolled it back${back.ok ? "" : ` — and the rollback failed: ${back.message}`}.` } as never, ctx.by, now(), ctx.ledgerPath)
-    await Promise.all([commitProposals(`samurai: ${p.todoId} rolled back (${p.id})`), ctx.ledgerPath ? null : commitLedger(`todos: ${p.todoId} samurai rolled back`)])
+    await recordBoth(`samurai: ${p.todoId} rolled back (${p.id})`, `todos: ${p.todoId} samurai rolled back`, ctx)
     await ctx.page?.(`Samurai rolled back ${p.todoId} on ${p.domain}: ${why}.${back.ok ? "" : ` The rollback failed: ${back.message}`}`).catch(() => {})
     return { ok: false, reason: back.ok ? "verify_failed" : "rollback_failed", message: back.ok ? `A check failed, so Samurai rolled the change back: ${why}.` : `A check failed and the rollback failed too: ${back.message}. Check ${p.domain} now.`, proposal: failed, verification, rolledBack: back.ok }
   }
@@ -376,7 +384,7 @@ export async function applyProposal(id: string, hash: string, todo: Todo | undef
   const applied: Proposal = { ...p, status: "applied", appliedAt: now().toISOString(), commit: w.commit, verification }
   saveProposal(applied, ctx.dir)
   appendEvent(p.todoId, { event: "fix-applied", proposal: p.id, text: `Samurai applied ${p.template}: ${verification.length} check${verification.length === 1 ? "" : "s"} from outside passed.` } as never, ctx.by, now(), ctx.ledgerPath)
-  await Promise.all([commitProposals(`samurai: ${p.todoId} applied (${p.id})`), ctx.ledgerPath ? null : commitLedger(`todos: ${p.todoId} fixed by samurai`)])
+  await recordBoth(`samurai: ${p.todoId} applied (${p.id})`, `todos: ${p.todoId} fixed by samurai`, ctx)
   return { ok: true, proposal: applied, verification }
 }
 
@@ -407,7 +415,7 @@ export async function rollbackProposal(id: string, ctx: ApplyContext, onStage: (
   const rolled: Proposal = { ...p, status: "rolled-back", rolledBackAt: now().toISOString() }
   saveProposal(rolled, ctx.dir)
   appendEvent(p.todoId, { event: "fix-rolled-back", proposal: p.id, text: `Rolled back Samurai's ${p.template} (proposal ${p.id}).` } as never, ctx.by, now(), ctx.ledgerPath)
-  await Promise.all([commitProposals(`samurai: ${p.todoId} rolled back (${p.id})`), ctx.ledgerPath ? null : commitLedger(`todos: ${p.todoId} samurai fix rolled back`)])
+  await recordBoth(`samurai: ${p.todoId} rolled back (${p.id})`, `todos: ${p.todoId} samurai fix rolled back`, ctx)
   return { ok: true, proposal: rolled, verification }
 }
 
