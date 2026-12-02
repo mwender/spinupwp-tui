@@ -54,7 +54,7 @@ const card = (m: { id: string; name: string; summary: string; dependsOn: string[
       </article>`
 
 // Sentinel first: it's the headline, and the other two exist to serve it.
-const ORDER = ["sentinel", "beacon", "scheduler"]
+const ORDER = ["sentinel", "samurai", "beacon", "scheduler"]
 const shipped = [...MODULES].sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id))
 const cards = [...shipped.map((m) => card(m, false)), ...UPCOMING_MODULES.map((m) => card(m, true))].join("")
 

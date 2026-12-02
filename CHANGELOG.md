@@ -11,9 +11,14 @@ version; such changes are called out here.
 
 ## [Unreleased]
 
+## [1.4.0-alpha.5] - 2026-12-02
+
+A pre-release on npm's `next` tag; `@latest` and Homebrew stay on 1.3.0.
+
 ### Added
 - **Samurai: apply an nginx to-do's fix (`f` in the Reports tab, or `spinuptui samurai propose`/`apply`).** Samurai shows the exact rule it would add to the site's `server/samurai.conf` and the checks it will make, applies exactly that on `y` through the gate (`nginx -t`, then reload), and checks the site from outside: each blocked path answers as the rule says, and the home page as before. A failed check puts the previous file back by itself and pages you. The to-do is marked done with the proposal recorded on it; `u` (or `samurai rollback`) takes the rule out again. Rules come only from four reviewed templates (deny-paths, gone-paths, block-user-agent, cloudflare-real-ip), and Samurai refuses any that would catch pages WordPress needs, search engines, monitors or browsers. See [docs/samurai.md](docs/samurai.md).
 - **Samurai setup (`F` on a site, `f` on an nginx to-do, or `spinuptui samurai setup <domain>`).** Sets a site up for those fixes. Setup installs a small root-owned gate on the server through your sudo connection, registers the site so the gate may write only its own `server/samurai.conf`, makes this machine's deploy key, copies the site's nginx config here, and proves the path by pushing an empty rules file through `nginx -t` and checking the site from outside. Every step and every path it writes is shown before it runs. See [docs/samurai.md](docs/samurai.md).
+- **Samurai is a module.** It has its own card on the Modules tab and in `spinuptui modules`: the sites set up for it, the fixes in place, and how the last proposal went.
 - **Choose whether to-do sessions ask before every step (`p` on the Reports tab's To-dos).** "Claude asks: every step" is the default, as before. Switch to "Claude asks: before changes" and a session started with `a` investigates without a prompt for each command, and still asks you in the conversation before it changes a server, a monitor, DNS or a site. It applies to the next session you start or resume, and replaces editing `sessionPermissionMode` in `config.json` by hand.
 
 ### Fixed
@@ -1598,7 +1603,8 @@ Initial tagged release.
 ### Notes
 - Read-only release: works with a SpinupWP **Read Only** API token.
 
-[Unreleased]: https://github.com/mwender/spinupwp-tui/compare/v1.4.0-alpha.4...HEAD
+[Unreleased]: https://github.com/mwender/spinupwp-tui/compare/v1.4.0-alpha.5...HEAD
+[1.4.0-alpha.5]: https://github.com/mwender/spinupwp-tui/compare/v1.4.0-alpha.4...v1.4.0-alpha.5
 [1.4.0-alpha.4]: https://github.com/mwender/spinupwp-tui/compare/v1.4.0-alpha.3...v1.4.0-alpha.4
 [1.4.0-alpha.3]: https://github.com/mwender/spinupwp-tui/compare/v1.4.0-alpha.2...v1.4.0-alpha.3
 [1.4.0-alpha.2]: https://github.com/mwender/spinupwp-tui/compare/v1.4.0-alpha.1...v1.4.0-alpha.2

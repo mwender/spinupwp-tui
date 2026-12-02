@@ -406,7 +406,7 @@ export async function runModules(argv: string[]): Promise<number> {
   if (json) console.log(JSON.stringify({ ok: true, modules: statuses, upcoming }))
   else {
     for (const s of statuses) printStatus(s)
-    console.log(`Coming soon: ${upcoming.map((u) => u.name).join(", ")}`)
+    if (upcoming.length) console.log(`Coming soon: ${upcoming.map((u) => u.name).join(", ")}`)
   }
   return 0
 }
