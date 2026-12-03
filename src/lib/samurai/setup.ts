@@ -50,7 +50,10 @@ export interface ServerState {
   gate: { version: string | null; hash: string | null } | null
   allowed: string[] | null // null: the site isn't registered
   keys: string[]
-  oldGateSite: boolean // the proof of concept's gate serves this site
+  // The earlier nginx-deploy tool's allowlist for this site, when it serves it
+  // too: its hand-written files stay with it, and Samurai's gate only ever
+  // writes samurai.conf beside them.
+  oldGate: string[] | null
   samuraiFile: boolean
 }
 
@@ -99,7 +102,7 @@ export function parseServerState(out: string): ServerState {
     gate: gateHash ? { version: one("GATEVER"), hash: gateHash } : null,
     allowed: one("REGISTERED") === "yes" ? (sections.ALLOWED ?? []).filter((l) => !l.startsWith("#")) : null,
     keys: (sections.KEYS ?? []).filter((l) => l.startsWith("ssh-")),
-    oldGateSite: one("OLDGATE") === "yes",
+    oldGate: one("OLDGATE") === "yes" ? (sections.OLDALLOWED ?? []).map((l) => l.replace(/#.*/, "").trim()).filter(Boolean) : null,
     samuraiFile: one("SAMURAI") === "yes",
   }
 }
@@ -126,6 +129,8 @@ export function stateScript(domain: string): string {
     `cat ${conf}.pub 2>/dev/null`,
     "echo ==OLDGATE",
     `test -f /etc/spinupwp-nginx-deploy/sites/${domain}.allowed && echo yes`,
+    "echo ==OLDALLOWED",
+    `cat /etc/spinupwp-nginx-deploy/sites/${domain}.allowed 2>/dev/null`,
     "echo ==SAMURAI",
     `test -e ${site}/${SAMURAI_FILE} && echo yes`,
     "true",
@@ -151,12 +156,15 @@ export async function planSetup(ctx: SetupContext): Promise<SetupPlan> {
   if (r.code !== 0) return { ok: false, reason: "ssh_failed", message: `Couldn't read ${ctx.server.name} as ${ctx.sudo.user}: ${lastErrorLine(r.stderr || r.stdout, `ssh exit ${r.code}`)}` }
   const state = parseServerState(r.stdout)
   if (!state.siteDir) return { ok: false, reason: "no_site_dir", message: `${ctx.server.name} has no nginx config for ${ctx.domain} at /etc/nginx/sites-available/${ctx.domain}.` }
-  if (state.oldGateSite) {
+  // Side by side with the earlier nginx-deploy tool (decided 2026-12-02): it
+  // keeps its hand-written files, Samurai's gate writes samurai.conf. Only a
+  // claim on the same file would make them fight.
+  if (state.oldGate?.includes(SAMURAI_FILE)) {
     return {
       ok: false,
       reason: "old_gate",
-      message: `${ctx.domain} is on the earlier nginx-deploy tool, which this setup doesn't touch.`,
-      remedy: "Move it with the one-off migration script first; setup then adopts it.",
+      message: `The earlier nginx-deploy tool already lists ${SAMURAI_FILE} for ${ctx.domain}, so two tools would write the same file.`,
+      remedy: `Take ${SAMURAI_FILE} off that tool's allowlist first.`,
     }
   }
 
@@ -175,7 +183,7 @@ export async function planSetup(ctx: SetupContext): Promise<SetupPlan> {
     {
       id: "check",
       title: "Check the server",
-      detail: `${ctx.domain}'s nginx config is at /etc/nginx/sites-available/${ctx.domain}. ${state.realip ? "nginx has the real-IP module, which the Cloudflare rule needs." : "nginx has no real-IP module, so the Cloudflare rule won't be offered here."}`,
+      detail: `${ctx.domain}'s nginx config is at /etc/nginx/sites-available/${ctx.domain}. ${state.realip ? "nginx has the real-IP module, which the Cloudflare rule needs." : "nginx has no real-IP module, so the Cloudflare rule won't be offered here."}${state.oldGate ? ` The earlier nginx-deploy tool also serves it (${state.oldGate.length} hand-written file${state.oldGate.length === 1 ? "" : "s"}); those stay with it, untouched.` : ""}`,
       done: true,
     },
     {

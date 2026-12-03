@@ -8,8 +8,8 @@ import { parseServerState, registerScript, SAMURAI_FILE, stateScript } from "./s
 
 describe("reading a server's state", () => {
   test("a server with nothing installed", () => {
-    const s = parseServerState("==SITEDIR\nyes\n==REALIP\nyes\n==GATEHASH\n==GATEVER\n==REGISTERED\n==ALLOWED\n==KEYS\n==OLDGATE\n==SAMURAI\n")
-    expect(s).toEqual({ siteDir: true, realip: true, gate: null, allowed: null, keys: [], oldGateSite: false, samuraiFile: false })
+    const s = parseServerState("==SITEDIR\nyes\n==REALIP\nyes\n==GATEHASH\n==GATEVER\n==REGISTERED\n==ALLOWED\n==KEYS\n==OLDGATE\n==OLDALLOWED\n==SAMURAI\n")
+    expect(s).toEqual({ siteDir: true, realip: true, gate: null, allowed: null, keys: [], oldGate: null, samuraiFile: false })
   })
   test("a registered site", () => {
     const s = parseServerState(`==SITEDIR\nyes\n==REALIP\n==GATEHASH\n${GATE_SHA256}\n==GATEVER\n2.0.0\n==REGISTERED\nyes\n==ALLOWED\n# comment\n${SAMURAI_FILE}\nbefore/zz.conf\n==KEYS\nssh-ed25519 AAAA one\nssh-ed25519 BBBB two\n==OLDGATE\n==SAMURAI\nyes\n`)
@@ -18,6 +18,10 @@ describe("reading a server's state", () => {
     expect(s.keys).toHaveLength(2)
     expect(s.realip).toBe(false)
     expect(s.samuraiFile).toBe(true)
+  })
+  test("a site the earlier nginx-deploy tool also serves", () => {
+    const s = parseServerState("==SITEDIR\nyes\n==OLDGATE\nyes\n==OLDALLOWED\n# custom files\nserver/bot-block.conf\nbefore/zz-box.conf # box-wide\n==SAMURAI\n")
+    expect(s.oldGate).toEqual(["server/bot-block.conf", "before/zz-box.conf"])
   })
   test("the state script only reads", () => {
     const script = stateScript("example.com")

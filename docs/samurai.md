@@ -82,6 +82,10 @@ Samurai only ever writes one of these, and checks the parameters itself before r
 - **nginx syntax.** Parameters can't carry braces, quotes, semicolons or newlines, and patterns are limited to a safe subset.
 - **Plain prefixes are made strict.** A plain prefix is written as `^~`, so a PHP file under it can't slip past to SpinupWP's PHP handler.
 
+## Sites with hand-written nginx files
+
+Samurai only writes `server/samurai.conf`, and only from its templates. A site can also carry nginx files written by hand, deployed with the earlier `nginx-deploy` tool. The two work side by side: setup leaves the other tool and its files alone, and Samurai's gate writes only `samurai.conf` beside them. Setup says when a site has such files, and refuses only if the other tool also claims `samurai.conf`.
+
 ## What's on the server afterwards
 
 | What | Where |

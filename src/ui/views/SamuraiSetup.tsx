@@ -232,7 +232,7 @@ function devPlan(site: Site, server: Server): Ready {
     domain: site.domain,
     sshTarget: `sudouser@${ip}`,
     gateTarget: { ip, port: null, keyPath: "/dev/null" },
-    state: { siteDir: true, realip: true, gate: null, allowed: null, keys: [], oldGateSite: false, samuraiFile: false },
+    state: { siteDir: true, realip: true, gate: null, allowed: null, keys: [], oldGate: null, samuraiFile: false },
     steps: [
       { id: "check", title: "Check the server", detail: "", done: true },
       { id: "gate", title: "Install the gate", detail: "As root: the gate at /usr/local/sbin/spinuptui-nginx, a sudoers rule letting the spinuptui-nginx user run that one command, and that user.", done: false },

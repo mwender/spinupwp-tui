@@ -11,6 +11,9 @@ version; such changes are called out here.
 
 ## [Unreleased]
 
+### Changed
+- **Samurai sets up beside hand-written nginx files.** A site whose custom nginx files are deployed with the earlier `nginx-deploy` tool can now be set up for Samurai: those files stay with that tool, untouched, and Samurai's gate writes only `server/samurai.conf` beside them. Setup refuses only if the other tool also claims that file.
+
 ## [1.4.0-alpha.5] - 2026-12-02
 
 A pre-release on npm's `next` tag; `@latest` and Homebrew stay on 1.3.0.
