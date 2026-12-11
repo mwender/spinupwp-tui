@@ -11,6 +11,9 @@ version; such changes are called out here.
 
 ## [Unreleased]
 
+### Added
+- **Color themes (`spinuptui theme`).** Alongside the default SpinupWP green there is now `amber`: control-room amber on warm black. Under amber the Dashboard also changes to a telemetry layout: disk load as segmented level bars with a status word per server (only ALERT and CRITICAL are filled, so problems stand out), an alarm list with WARN and CRIT tags, and a 14-day sparkline over the event log. `spinuptui theme <name>` saves your choice and `spinuptui theme reset` goes back to the default. `spinuptui --theme <name>` or `SPINUPTUI_THEME` picks one for a single launch. The theme is read when the app starts, so a change shows on the next launch. See [docs/themes.md](docs/themes.md).
+
 ## [1.4.0-alpha.5] - 2026-12-02
 
 A pre-release on npm's `next` tag; `@latest` and Homebrew stay on 1.3.0.

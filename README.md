@@ -41,6 +41,7 @@
   or IP, with inline actions on the result.
 - **Multiple SpinupWP accounts** (`A`) — keep several accounts (say, your agency's and a client's) and switch between them in-app; the header always names the one you're on. → [docs/multiple-accounts.md](docs/multiple-accounts.md)
 - **Events feed** — recent provisioning/operation activity with per-event detail.
+- **Color themes** (`spinuptui theme`) — the default SpinupWP green, or `amber`: control-room amber on warm black, with a telemetry-style Dashboard of level bars, status plates and an alarm list. → [docs/themes.md](docs/themes.md)
 - **Live server health** (`h`) — real-time CPU/load/memory/disk over SSH.
   → [docs/server-health.md](docs/server-health.md)
 - **Installed plugins & themes** (`e`) — real `wp plugin`/`theme list` over SSH,
@@ -332,6 +333,7 @@ These can be set in `config.json` or via an environment variable:
   doesn't expose it, so it's needed for the `w` deep links into the web app.
   You don't have to set it by hand: first-run setup asks for it (optional), and
   `w` asks the first time it's needed, then saves it to the current account.
+- **`theme`** / `SPINUPTUI_THEME` — the color theme (`spinup` or `amber`). Set it with `spinuptui theme <name>`; `spinuptui --theme <name>` picks one for a single launch. See [docs/themes.md](docs/themes.md).
 - **`sshUser`** / `SPINUPWP_SSH_USER` — override the SSH user for the health view
   and stack probes (see "Server health" below).
 - **`localSync`** / `SPINUPWP_LOCAL_SYNC` — opt-in for the **Pull production →

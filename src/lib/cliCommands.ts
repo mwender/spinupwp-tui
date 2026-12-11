@@ -64,6 +64,7 @@ export const SCHEDULER_KINDS = ["spinuptui", "script", "agent", "codex"] as cons
 export const TODO_KINDS = ["nginx", "monitoring", "plugin", "server", "sentinel", "decision", "watch", "note"] as const
 export const EXPECT_TYPES = ["log-count", "load-shape", "cache-hit", "warmer", "status"] as const
 export const SHELLS = ["zsh", "bash", "fish"] as const
+export const THEMES = ["spinup", "amber"] as const
 
 const json: Flag = { name: "--json", about: "one result object on stdout" }
 const server: Flag = { name: "--server", value: "name", values: "server", about: "pick the site on this server when a domain is on more than one" }
@@ -447,11 +448,19 @@ export const COMMANDS: Command[] = [
     args: [{ name: "shell", values: SHELLS }],
     help: [{ usage: "completion zsh|bash|fish", about: "Print a tab-completion script for your shell (see docs/shell-completion.md)" }],
   },
+  {
+    name: "theme",
+    about: "List the color themes, or save one",
+    args: [{ name: "name", values: [...THEMES, "reset"] }],
+    flags: [json],
+    help: [{ usage: "theme [<name> | reset]", about: "List the color themes (--json), or save one for the next launch. For one launch only: spinuptui --theme <name>" }],
+  },
   { name: "help", about: "Show this help", hidden: true },
   { name: "version", about: "Print the version", hidden: true },
 ]
 
 export const GLOBAL_FLAGS: Flag[] = [
+  { name: "--theme", value: "name", values: THEMES, about: "Launch with this color theme" },
   { name: "--help", about: "Show this help" },
   { name: "--version", about: "Print the version" },
 ]
@@ -546,6 +555,7 @@ export function renderCommandList(table: Command[] = COMMANDS): string {
     if (cmd.hidden) continue
     for (const entry of cmd.help ?? [{ about: cmd.about }]) lines.push(...renderHelpEntry(cmd, entry))
   }
+  lines.push(`  spinuptui --theme <name>`, " ".repeat(DESC_COL) + "Launch the dashboard with a color theme, this time only")
   lines.push(`  spinuptui --version`.padEnd(DESC_COL) + "Print the version")
   lines.push(`  spinuptui --help`.padEnd(DESC_COL) + "Show this help")
   return lines.join("\n")
