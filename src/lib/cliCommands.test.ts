@@ -10,6 +10,7 @@ import * as todos from "./cliTodos.ts"
 import * as sentinel from "./cliSentinel.ts"
 import * as offline from "./cliOffline.ts"
 import * as samurai from "./cliSamurai.ts"
+import * as inspect from "./cliInspect.ts"
 import { KINDS } from "./schedulerJobs.ts"
 import { TODO_KINDS as LEDGER_KINDS } from "./todos.ts"
 import { EXPECT_TYPES as SENTINEL_EXPECT_TYPES } from "./sentinelExpect.ts"
@@ -29,6 +30,7 @@ const MODULES: { name: string; usage: string; valueFlags: Set<string> }[] = [
   { name: "todos", usage: todos.USAGE, valueFlags: todos.VALUE_FLAGS },
   { name: "sentinel", usage: sentinel.USAGE, valueFlags: sentinel.VALUE_FLAGS },
   { name: "samurai", usage: samurai.USAGE, valueFlags: samurai.VALUE_FLAGS },
+  { name: "inspect", usage: inspect.USAGE, valueFlags: inspect.VALUE_FLAGS },
 ]
 
 describe("the command table matches each module's usage", () => {
@@ -121,6 +123,13 @@ describe("completion", () => {
   })
   test("subcommands", async () => {
     expect(await values("scheduler", "")).toEqual(expect.arrayContaining(["add", "cancel", "list", "show", "extend", "run"]))
+  })
+  test("inspect deploy and stack complete sites and server names", async () => {
+    expect(await values("inspect", "")).toEqual(["deploy", "stack"])
+    for (const sub of ["deploy", "stack"]) {
+      expect(await values("inspect", sub, "")).toEqual(["example.com"])
+      expect(await values("inspect", sub, "example.com", "--server", "")).toEqual(["web1", "web2"])
+    }
   })
   test("job ids after scheduler cancel", async () => {
     expect(await values("scheduler", "cancel", "")).toEqual(["nightly-backup"])
