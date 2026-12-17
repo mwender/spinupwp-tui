@@ -67,6 +67,7 @@ export const SHELLS = ["zsh", "bash", "fish"] as const
 
 const json: Flag = { name: "--json", about: "one result object on stdout" }
 const server: Flag = { name: "--server", value: "name", values: "server", about: "pick the site on this server when a domain is on more than one" }
+const identity: Flag = { name: "--identity", value: "file", values: "file", about: "use only this SSH key" }
 const plan: Flag = { name: "--plan", about: "show what would change" }
 const apply: Flag = { name: "--apply", about: "make the change" }
 const bin: Flag = { name: "--bin", value: "path", values: "file", about: "the spinuptui binary the agent should run" }
@@ -84,25 +85,25 @@ export const COMMANDS: Command[] = [
     name: "ssh",
     about: "Print SSH access info for a site (JSON)",
     args: [{ name: "domain", values: "site" }],
-    flags: [server],
-    help: [{ usage: "ssh <domain> [--server <name>]", about: "Print SSH access info for a site (JSON)" }],
+    flags: [server, identity],
+    help: [{ usage: "ssh <domain> [--server <name>] [--identity <file>]", about: "Print SSH access info for a site (JSON)" }],
   },
   {
     name: "ssh-exec",
     about: "Run a read-only command over SSH (JSON)",
     args: [{ name: "domain", values: "site" }],
-    flags: [server],
-    help: [{ usage: "ssh-exec <domain> [--server <name>] -- <command>", about: "Run a read-only command over SSH (JSON); denies anything that looks like a remote write" }],
+    flags: [server, identity],
+    help: [{ usage: "ssh-exec <domain> [--server <name>] [--identity <file>] -- <command>", about: "Run a read-only command over SSH (JSON); denies anything that looks like a remote write" }],
   },
   {
     name: "siblings",
     about: "List every site sharing a server with this one (JSON)",
     args: [{ name: "domain", values: "site" }],
-    flags: [server, { name: "--probe", about: "also SSH into each to see which this device's key can read" }],
+    flags: [server, identity, { name: "--probe", about: "also SSH into each site, one at a time" }],
     help: [
       {
-        usage: "siblings <domain> [--server <name>] [--probe]",
-        about: "List every site sharing a server with this one (JSON), flagging the server's vanity host and which sites Kuma watches. --probe also SSHes into each to report which ones this device's key can actually read.",
+        usage: "siblings <domain> [--server <name>] [--probe [--identity <file>]]",
+        about: "List every site sharing a server with this one (JSON), flagging the server's vanity host and which sites Kuma watches. --probe tests SSH access to each site in turn.",
       },
     ],
   },

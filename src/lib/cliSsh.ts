@@ -4,6 +4,9 @@
 // connectivity probe (BatchMode, same as probeSite) so the result is a
 // trustworthy go/no-go rather than a guess.
 
+import { constants } from "node:fs"
+import { access, stat } from "node:fs/promises"
+import { resolve } from "node:path"
 import type { AppConfig } from "../config.ts"
 import type { Server, Site } from "../api/types.ts"
 import type { SpinupWPClientLike } from "../api/client.ts"
@@ -17,6 +20,7 @@ export type SshAccessReason =
   | "site_not_found"
   | "multiple_matches"
   | "server_has_no_ip"
+  | "invalid_identity"
   | "permission_denied"
   | "connection_failed"
   | "ssh_error"
@@ -29,7 +33,7 @@ export interface SshAccessCandidate {
 }
 
 export type SshAccessResult =
-  | { ok: true; domain: string; primaryDomain: string; sshTarget: string; port: number | null; server: string }
+  | ({ ok: true } & SshTargetInfo)
   | {
       ok: false
       domain: string
@@ -46,6 +50,8 @@ const GRANT_KEY_REMEDY =
 export interface SshTargetInfo {
   domain: string
   primaryDomain: string
+  siteId: number
+  serverId: number
   sshTarget: string
   port: number | null
   server: string
@@ -62,6 +68,10 @@ export type SshTargetResolution =
 export type SiteResolution =
   | { ok: true; site: Site; server: Server }
   | { ok: false; result: SshAccessResult & { ok: false } }
+
+function normalizeDomain(domain: string): string {
+  return domain.toLowerCase().replace(/\.$/, "")
+}
 
 export async function resolveSiteByDomain(
   domain: string,
@@ -85,9 +95,15 @@ export async function resolveSiteByDomain(
   let server: Server
   try {
     const sites = await client.listSites()
-    const matches = sites.filter(
-      (s) => s.domain === domain || s.additional_domains?.some((a) => a.domain === domain),
+    const findMatches = (host: string) => sites.filter(
+      (s) => normalizeDomain(s.domain) === host || s.additional_domains?.some((a) => normalizeDomain(a.domain) === host),
     )
+    const host = normalizeDomain(domain)
+    let matches = findMatches(host)
+    if (matches.length === 0) {
+      const counterpart = host.startsWith("www.") ? host.slice(4) : `www.${host}`
+      matches = findMatches(counterpart)
+    }
     if (matches.length === 0) {
       return fail({
         reason: "site_not_found",
@@ -165,7 +181,52 @@ export async function resolveSshTargetInfo(
 
   return {
     ok: true,
-    info: { domain, primaryDomain: site.domain, sshTarget: target, port, server: server.name },
+    info: {
+      domain, primaryDomain: site.domain, siteId: site.id, serverId: server.id,
+      sshTarget: target, port, server: server.name,
+    },
+  }
+}
+
+interface SshOptions {
+  args: string[]
+  env?: NodeJS.ProcessEnv
+}
+
+export async function sshOptions(
+  identity?: string,
+  reuseConnection = true,
+): Promise<({ ok: true } & SshOptions) | { ok: false; reason: "invalid_identity"; message: string }> {
+  // A reused connection skips authentication, and a persistent connection can
+  // stay open after a probe exits.
+  const args = identity === undefined && reuseConnection ? SSH_OPTS : [...SSH_OPTS, "-S", "none"]
+  if (identity === undefined) return { ok: true, args }
+
+  const path = resolve(identity)
+  const invalid = {
+    ok: false, reason: "invalid_identity", message: `Cannot read SSH identity file "${identity}".`,
+  } as const
+  try {
+    if (!(await stat(path)).isFile()) return invalid
+    await access(path, constants.R_OK)
+  } catch {
+    return invalid
+  }
+
+  return {
+    ok: true,
+    // ssh_config can add identities even with IdentitiesOnly.
+    args: [
+      ...args,
+      "-F", "/dev/null",
+      "-o", "IdentitiesOnly=yes",
+      "-o", "IdentityAgent=none",
+      "-o", "PreferredAuthentications=publickey",
+      "-o", "CertificateFile=/dev/null",
+      // Expand the path as one value, including spaces or literal SSH tokens.
+      "-o", "IdentityFile=${SPINUPTUI_IDENTITY_FILE}",
+    ],
+    env: { ...process.env, SPINUPTUI_IDENTITY_FILE: path },
   }
 }
 
@@ -179,12 +240,14 @@ const PROBE_TIMEOUT_MS = 15_000
 export async function probeSshTarget(
   target: string,
   port: number | null,
+  options: SshOptions,
 ): Promise<{ status: SshProbeStatus; message?: string }> {
   const portOpt = port ? ["-p", String(port)] : []
 
   let proc: ReturnType<typeof Bun.spawn>
   try {
-    proc = spawn(["ssh", ...SSH_OPTS, ...portOpt, target, "true"], {
+    proc = spawn(["ssh", ...options.args, ...portOpt, target, "true"], {
+      env: options.env,
       stdout: "pipe",
       stderr: "pipe",
       stdin: "ignore",
@@ -227,21 +290,24 @@ export async function resolveSshAccess(
   domain: string,
   client: SpinupWPClientLike,
   cfg: AppConfig,
-  opts?: { server?: string | null },
+  opts?: { server?: string | null; identity?: string },
 ): Promise<SshAccessResult> {
+  const options = await sshOptions(opts?.identity)
+  if (!options.ok) return { ...options, domain }
+
   const resolution = await resolveSshTargetInfo(domain, client, cfg, opts)
   if (!resolution.ok) return resolution.result
-  const { primaryDomain, sshTarget: target, port, server: serverName } = resolution.info
+  const { sshTarget, port } = resolution.info
 
-  const probe = await probeSshTarget(target, port)
+  const probe = await probeSshTarget(sshTarget, port, options)
   if (probe.status === "ok") {
-    return { ok: true, domain, primaryDomain, sshTarget: target, port, server: serverName }
+    return { ok: true, ...resolution.info }
   }
   return {
     ok: false,
     domain,
     reason: probe.status,
     message: probe.message ?? "ssh failed.",
-    ...(probe.status === "permission_denied" ? { remedy: GRANT_KEY_REMEDY } : {}),
+    ...(probe.status === "permission_denied" && opts?.identity === undefined ? { remedy: GRANT_KEY_REMEDY } : {}),
   }
 }

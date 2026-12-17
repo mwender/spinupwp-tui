@@ -213,13 +213,14 @@ to the version in the header (and in the `?` About panel).
 spinuptui            Launch the dashboard
 spinuptui login      Set or update your saved API token
 spinuptui where      Show the config path and which source the token came from
-spinuptui ssh <domain> [--server <name>]  Print SSH access info for a site
+spinuptui ssh <domain> [--server <name>] [--identity <file>]
+                     Print SSH access info for a site
                      as JSON (resolves the
                      site's server, builds its SSH target, and runs a live
                      connectivity probe — for external tooling, e.g. an
                      incident-diagnostics agent handed only a domain)
-spinuptui ssh-exec <domain> [--server <name>] -- <command>  Resolve the
-                     domain's SSH target and
+spinuptui ssh-exec <domain> [--server <name>] [--identity <file>] -- <command>
+                     Resolve the domain's SSH target and
                      run <command> on it, but only if the command is
                      read-only — anything matching a write/restart/destructive
                      pattern (plugin/theme changes, DB writes, service
@@ -230,8 +231,8 @@ spinuptui ssh-exec <domain> [--server <name>] -- <command>  Resolve the
                      attempt (allowed, denied, or unresolved) is appended to
                      <config dir>/logs/ssh-exec-audit.jsonl. Quote <command>
                      as one shell argument if it needs pipes or redirects.
-spinuptui siblings <domain> [--server <name>] [--probe]  Print every site
-                     sharing a server with this one, as JSON, with the
+spinuptui siblings <domain> [--server <name>] [--probe [--identity <file>]]
+                     Print every site sharing a server with this one, as JSON, with the
                      server's own details (IP, SSH port, size, Ubuntu
                      version). Each entry carries its site user and SSH
                      target, whether it's WordPress, its PHP version, whether
@@ -240,7 +241,7 @@ spinuptui siblings <domain> [--server <name>] [--probe]  Print every site
                      monitors for it (monitored), and whether it's the domain
                      you asked about (isQuery). The vanity host sorts first,
                      then the queried site, then the rest alphabetically.
-                     --probe additionally SSHes into each site user and
+                     --probe additionally SSHes into each site user in turn and
                      reports ssh:"ok" | "permission_denied" |
                      "connection_failed" | "ssh_error", which answers "whose
                      logs can I actually read on this box" in one call.
@@ -287,12 +288,25 @@ spinuptui --version  Print the version
 spinuptui --help     Show help
 ```
 
-`--server <name>` works on every domain-addressed subcommand (`ssh`,
-`ssh-exec`, `pull files`, `pull db`). A domain can legitimately exist on more
-than one server — a clone-wizard destination, a staging twin — and without it
-those commands could only report the ambiguity, not resolve it. It matches the
-full server name or its first label (`web1` for `web1.example.com`), and the
-ambiguity message lists the candidates to pick from.
+`ssh`, `ssh-exec`, `siblings` and the `pull` commands match primary and
+registered alternate domains regardless of case or a final dot. If no domain
+matches, they try adding or removing the leading `www.`. When several sites
+match, the ambiguity message lists the candidates. Use `--server <name>` with
+the full server name or its first label (`web1` for `web1.example.com`) to
+select one.
+
+Successful `ssh`, `ssh-exec` and `siblings` responses include the original
+`domain`, `primaryDomain`, `siteId` and `serverId`. Use `siblings` without
+`--probe` to check the target before making an SSH connection.
+
+With `--identity <file>`, SSH uses the specified private key and starts a
+fresh connection. This skips identities and connection settings from OpenSSH
+config files and disables the SSH agent. The key must be readable locally.
+
+```sh
+spinuptui siblings WWW.Example.COM.
+spinuptui ssh-exec WWW.Example.COM. --identity ~/.ssh/site-key -- 'wp core version --path=/sites/example.com/files'
+```
 
 Both `pull` commands write human-readable progress to **stderr** and their
 result to **stdout** — with `--json`, a single result object (`{ok:true, …}` or

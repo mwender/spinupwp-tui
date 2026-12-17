@@ -11,6 +11,9 @@ version; such changes are called out here.
 
 ## [Unreleased]
 
+### Added
+- **Easier domain lookup and a single SSH key for CLI checks.** Domain lookup accepts mixed case, trailing dots and a unique apex/`www` match. `siblings`, `ssh` and `ssh-exec` report site and server IDs, and SSH probes and commands can use one key with `--identity`. Sibling probes run one at a time.
+
 ## [1.4.0-alpha.5] - 2026-12-02
 
 A pre-release on npm's `next` tag; `@latest` and Homebrew stay on 1.3.0.

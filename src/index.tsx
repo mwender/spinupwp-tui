@@ -28,7 +28,7 @@ const command = positionals[0]
 // Flags that take a following value. Listed so that value can be skipped when
 // collecting positionals — otherwise `--server web1 <domain>` reads "web1" as
 // the domain, and a URL (which doesn't look like a flag) reads as a path.
-const VALUE_FLAGS = new Set(["--url", "--server"])
+const VALUE_FLAGS = new Set(["--url", "--server", "--identity"])
 
 function parseFlags(list: string[]): { positionals: string[]; flags: Map<string, string> } {
   const out: string[] = []
@@ -90,6 +90,11 @@ commands. Add --json to either pull command for a single
 machine-readable result object on stdout; progress always goes to stderr, so a
 long pull never looks hung.
 
+The ssh, ssh-exec, siblings and pull commands match primary and alternate
+domains regardless of case or a trailing dot, then try the apex/www counterpart.
+Use --identity <file> with ssh, ssh-exec, or siblings --probe to authenticate
+with just that key.
+
 Token resolution: SPINUPWP_ACCESS_TOKEN (env / .env) first, then the config
 file. Run \`spinuptui login\` once to save a token so \`spinuptui\` works from
 anywhere.
@@ -123,15 +128,16 @@ if (command === "ssh") {
   const parsed = parseFlags(args.slice(1))
   const domain = parsed.positionals[0]
   const server = parsed.flags.get("--server") ?? null
-  if (!domain || badFlagValue(parsed.flags, "--server")) {
+  const identity = parsed.flags.get("--identity")
+  if (!domain || badFlagValue(parsed.flags, "--server") || badFlagValue(parsed.flags, "--identity")) {
     console.error(
-      JSON.stringify({ ok: false, reason: "usage", message: "Usage: spinuptui ssh <domain> [--server <name>]" }),
+      JSON.stringify({ ok: false, reason: "usage", message: "Usage: spinuptui ssh <domain> [--server <name>] [--identity <file>]" }),
     )
     process.exit(1)
   }
   const cfg = loadConfig()
   const client = new SpinupWPClient(cfg)
-  const result = await resolveSshAccess(domain, client, cfg, { server })
+  const result = await resolveSshAccess(domain, client, cfg, { server, identity })
   console.log(JSON.stringify(result))
   process.exit(result.ok ? 0 : 1)
 }
@@ -143,20 +149,21 @@ if (command === "ssh-exec") {
   const parsed = parseFlags(dashIdx === -1 ? args.slice(1) : args.slice(1, dashIdx))
   const domain = parsed.positionals[0]
   const server = parsed.flags.get("--server") ?? null
+  const identity = parsed.flags.get("--identity")
   const remoteCmd = dashIdx !== -1 ? args.slice(dashIdx + 1).join(" ") : ""
-  if (!domain || dashIdx === -1 || !remoteCmd.trim() || badFlagValue(parsed.flags, "--server")) {
+  if (!domain || dashIdx === -1 || !remoteCmd.trim() || badFlagValue(parsed.flags, "--server") || badFlagValue(parsed.flags, "--identity")) {
     console.error(
       JSON.stringify({
         ok: false,
         reason: "usage",
-        message: "Usage: spinuptui ssh-exec <domain> [--server <name>] -- <command>",
+        message: "Usage: spinuptui ssh-exec <domain> [--server <name>] [--identity <file>] -- <command>",
       }),
     )
     process.exit(1)
   }
   const cfg = loadConfig()
   const client = new SpinupWPClient(cfg)
-  const result = await execSshCommand(domain, remoteCmd, client, cfg, { server })
+  const result = await execSshCommand(domain, remoteCmd, client, cfg, { server, identity })
   console.log(JSON.stringify(result))
   process.exit(result.ok ? 0 : 1)
 }
@@ -165,20 +172,21 @@ if (command === "siblings") {
   const parsed = parseFlags(args.slice(1))
   const domain = parsed.positionals[0]
   const server = parsed.flags.get("--server") ?? null
+  const identity = parsed.flags.get("--identity")
   const probe = parsed.flags.has("--probe")
-  if (!domain || badFlagValue(parsed.flags, "--server")) {
+  if (!domain || badFlagValue(parsed.flags, "--server") || badFlagValue(parsed.flags, "--identity") || (identity !== undefined && !probe)) {
     console.error(
       JSON.stringify({
         ok: false,
         reason: "usage",
-        message: "Usage: spinuptui siblings <domain> [--server <name>] [--probe]",
+        message: "Usage: spinuptui siblings <domain> [--server <name>] [--probe [--identity <file>]]",
       }),
     )
     process.exit(1)
   }
   const cfg = loadConfig()
   const client = new SpinupWPClient(cfg)
-  const result = await resolveSiblings(domain, client, cfg, { server, probe })
+  const result = await resolveSiblings(domain, client, cfg, { server, probe, identity })
   console.log(JSON.stringify(result))
   process.exit(result.ok ? 0 : 1)
 }
