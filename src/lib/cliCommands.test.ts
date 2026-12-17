@@ -124,9 +124,9 @@ describe("completion", () => {
   test("subcommands", async () => {
     expect(await values("scheduler", "")).toEqual(expect.arrayContaining(["add", "cancel", "list", "show", "extend", "run"]))
   })
-  test("inspect deploy and stack complete sites and server names", async () => {
-    expect(await values("inspect", "")).toEqual(["deploy", "stack"])
-    for (const sub of ["deploy", "stack"]) {
+  test("inspect subcommands complete sites and server names", async () => {
+    expect(await values("inspect", "")).toEqual(["deploy", "stack", "backup"])
+    for (const sub of ["deploy", "stack", "backup"]) {
       expect(await values("inspect", sub, "")).toEqual(["example.com"])
       expect(await values("inspect", sub, "example.com", "--server", "")).toEqual(["web1", "web2"])
     }

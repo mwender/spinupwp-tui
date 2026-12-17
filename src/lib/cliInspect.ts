@@ -2,18 +2,21 @@ import { ApiError, SpinupWPClient } from "../api/client.ts"
 import type { Event, Site } from "../api/types.ts"
 import { loadConfig, type AppConfig } from "../config.ts"
 import { resolveSiteByDomain } from "./cliSsh.ts"
+import { backupSettings, recentBackups } from "./inspectBackup.ts"
+import { isoTime, readEventHistory, type EventHistoryClient } from "./inspectEventHistory.ts"
 import { resolveStack } from "./inspectStack.ts"
 
 const DEPLOY_USAGE = "Usage: spinuptui inspect deploy <domain> [--after <time>] [--server <name>]"
 const STACK_USAGE = "Usage: spinuptui inspect stack <domain> [--server <name>]"
-export const USAGE = `${DEPLOY_USAGE}\n${STACK_USAGE}`
+const BACKUP_USAGE = "Usage: spinuptui inspect backup <domain> [--server <name>]"
+export const USAGE = `${DEPLOY_USAGE}\n${STACK_USAGE}\n${BACKUP_USAGE}`
 export const VALUE_FLAGS = new Set(["--after", "--server"])
 
 const DEFAULT_WINDOW_MS = 24 * 60 * 60 * 1000
 const MAX_EVENT_PAGES = 10
 const DEPLOY_SCRIPT_GRACE_MS = 60_000
 
-type InspectClient = Pick<SpinupWPClient, "listSites" | "getServer" | "getSite" | "eventPages" | "getEventPage">
+type InspectClient = Pick<SpinupWPClient, "listSites" | "getServer" | "getSite"> & EventHistoryClient
 type ScriptState = "absent" | "no_unbounded_composer" | "unbounded_composer" | "unknown"
 type EventState = "pending" | "succeeded" | "failed" | "missing" | "unknown"
 type DeployKind = "git_deploy" | "deploy_script"
@@ -105,11 +108,6 @@ const DEPLOY_EVENTS = [
   ["Running deploy script for ", "deploy_script"],
 ] as const
 
-function isoTime(value: string | null): string | null {
-  const ms = value === null ? NaN : Date.parse(value)
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : null
-}
-
 function deployment(event: Event, kind: DeployKind, created: number): Deployment {
   return {
     id: event.id,
@@ -129,34 +127,6 @@ function deploymentState(status: string): EventState {
   return "unknown"
 }
 
-interface TimestampGroup {
-  first: number
-  last: number
-  repeated: boolean
-}
-
-// Shift the page boundary so the equal-timestamp group fits inside one
-// response. A repeat in a split group can hide another row in that group.
-async function readTimestampGroup(client: InspectClient, created: number, group: TimestampGroup): Promise<Event[] | null> {
-  const first = Math.max(0, group.first - 1)
-  for (let limit = 99; limit > group.last - group.first; limit--) {
-    const index = Math.floor(first / limit)
-    if (index !== Math.floor((group.last + 1) / limit)) continue
-    const { data, pagination } = await client.getEventPage(index + 1, limit)
-    const times = data.map((event) => Date.parse(event.created_at))
-    if (times.some((time, i) => !Number.isFinite(time) || (i > 0 && time > times[i - 1]!))) return null
-    // New events can shift offsets. Check both sides of the group on the
-    // returned page before trusting that it is whole.
-    const hasNewer = index === 0 || times[0]! > created
-    const hasOlder = pagination?.next === null || times.at(-1)! < created
-    const matches = data.filter((_, i) => times[i] === created)
-    if (!hasNewer || !hasOlder || matches.length === 0 ||
-        new Set(matches.map((event) => event.id)).size !== matches.length) return null
-    return matches
-  }
-  return null
-}
-
 async function recentDeployments(client: InspectClient, site: Site, after: number): Promise<{
   eventState: EventState
   historyComplete: boolean
@@ -164,63 +134,10 @@ async function recentDeployments(client: InspectClient, site: Site, after: numbe
 }> {
   if (after >= Date.now()) return { eventState: "missing", historyComplete: true, deployments: [] }
 
-  const events = new Map<number, Event>()
-  const groups = new Map<number, TimestampGroup>()
-  let readPage = false
-  let covered = false
-  let ordered = true
-  let previous = Infinity
-  let rows = 0
-  try {
-    for await (const { data, pagination } of client.eventPages(MAX_EVENT_PAGES)) {
-      if (!Array.isArray(data)) throw new Error("Invalid event page")
-      readPage = true
-      for (const event of data) {
-        const index = rows++
-        const created = Date.parse(event.created_at)
-        if (!Number.isFinite(created) || created > previous) ordered = false
-        previous = created
-        if (!Number.isFinite(created) || created <= after) continue
-        const group = groups.get(created) ?? { first: index, last: index, repeated: false }
-        group.last = index
-        group.repeated ||= events.has(event.id)
-        groups.set(created, group)
-        events.set(event.id, event)
-      }
-      // The live feed runs newest first. Confirm the order of the pages read
-      // before using a timestamp to stop. Exhaustion also covers the window.
-      if (pagination?.next === null || (ordered && previous <= after)) {
-        covered = true
-        break
-      }
-    }
-  } catch (error) {
-    if (!readPage || (error instanceof ApiError && error.status === 401)) throw error
-  }
-
-  // The oldest timestamp on a truncated feed can itself be split across the
-  // final boundary. A later event remains useful once all newer rows are read.
-  let uncertainThrough = !ordered ? Infinity : covered ? -Infinity : previous
-  if (ordered) {
-    let repairs = 0
-    for (const [created, group] of groups) {
-      if (!group.repeated) continue
-      let recovered: Event[] | null = null
-      try {
-        if (repairs++ < MAX_EVENT_PAGES - 1) recovered = await readTimestampGroup(client, created, group)
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 401) throw error
-      }
-      if (recovered) {
-        for (const event of recovered) events.set(event.id, event)
-      } else {
-        uncertainThrough = Math.max(uncertainThrough, created)
-      }
-    }
-  }
+  let { events, uncertainThrough } = await readEventHistory(client, after, MAX_EVENT_PAGES)
 
   const deployments: Deployment[] = []
-  for (const event of events.values()) {
+  for (const event of events) {
     const match = DEPLOY_EVENTS.find(([prefix]) => event.name?.startsWith(prefix))
     if (!match) continue
     const created = Date.parse(event.created_at)
@@ -249,7 +166,7 @@ async function recentDeployments(client: InspectClient, site: Site, after: numbe
   return { eventState, historyComplete, deployments }
 }
 
-function apiFailure(domain: string, error: unknown) {
+function apiFailure(domain: string, error: unknown, evidence: "deployment" | "backup" = "deployment") {
   if (error instanceof ApiError && error.status === 401) {
     return {
       ok: false as const, domain, reason: "token_rejected",
@@ -258,7 +175,7 @@ function apiFailure(domain: string, error: unknown) {
     }
   }
   const status = error instanceof ApiError && error.status > 0 ? ` (HTTP ${error.status})` : ""
-  return { ok: false as const, domain, reason: "api_error", message: `Could not read deployment evidence from the SpinupWP API${status}.` }
+  return { ok: false as const, domain, reason: "api_error", message: `Could not read ${evidence} evidence from the SpinupWP API${status}.` }
 }
 
 export async function resolveDeploy(
@@ -289,23 +206,43 @@ export async function resolveDeploy(
   }
 }
 
+export async function resolveBackup(domain: string, client: InspectClient, cfg: AppConfig, opts: { server?: string; now?: number } = {}) {
+  try {
+    const resolved = await resolveSiteByDomain(domain, client, cfg, { server: opts.server, requireIp: false })
+    if (!resolved.ok) {
+      return resolved.result.reason === "api_error" ? apiFailure(domain, null, "backup") : resolved.result
+    }
+    const site = await client.getSite(resolved.site.id)
+    if (site?.id !== resolved.site.id || site.server_id !== resolved.site.server_id) return apiFailure(domain, null, "backup")
+    return {
+      ok: true as const,
+      domain: site.domain,
+      siteId: site.id,
+      backups: backupSettings(site.backups),
+      ...await recentBackups(client, site, opts.now),
+    }
+  } catch (error) {
+    return apiFailure(domain, error, "backup")
+  }
+}
+
 export async function runInspect(argv: string[]): Promise<number> {
   const [sub, ...args] = argv
   const positionals: string[] = []
   const flags = new Map<string, string>()
-  const usage = (message = sub === "deploy" ? DEPLOY_USAGE : sub === "stack" ? STACK_USAGE : USAGE) => {
+  const usage = (message = sub === "deploy" ? DEPLOY_USAGE : sub === "stack" ? STACK_USAGE : sub === "backup" ? BACKUP_USAGE : USAGE) => {
     console.log(JSON.stringify({ ok: false, reason: "usage", message }))
     return 1
   }
 
-  if (sub !== "deploy" && sub !== "stack") return usage()
+  if (sub !== "deploy" && sub !== "stack" && sub !== "backup") return usage()
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!
     if (!arg.startsWith("-")) {
       positionals.push(arg)
       continue
     }
-    if (!VALUE_FLAGS.has(arg) || (sub === "stack" && arg === "--after") || flags.has(arg)) return usage()
+    if (!VALUE_FLAGS.has(arg) || (sub !== "deploy" && arg === "--after") || flags.has(arg)) return usage()
     const value = args[++i]
     if (!value?.trim() || value.startsWith("-")) return usage(`${arg} needs a value.`)
     flags.set(arg, value)
@@ -314,6 +251,12 @@ export async function runInspect(argv: string[]): Promise<number> {
   if (sub === "stack") {
     const cfg = loadConfig()
     const result = await resolveStack(positionals[0], new SpinupWPClient(cfg), cfg, { server: flags.get("--server") })
+    console.log(JSON.stringify(result))
+    return result.ok ? 0 : 1
+  }
+  if (sub === "backup") {
+    const cfg = loadConfig()
+    const result = await resolveBackup(positionals[0], new SpinupWPClient(cfg), cfg, { server: flags.get("--server") })
     console.log(JSON.stringify(result))
     return result.ok ? 0 : 1
   }

@@ -187,6 +187,7 @@ describe("inspect deploy", () => {
 
   test.each([
     [], ["other"], ["deploy"], ["deploy", "example.com", "extra"], ["stack"],
+    ["backup"], ["backup", "example.com", "--after", "2026-01-02T00:00Z"],
     ["stack", "example.com", "--after", "2026-01-02T00:00Z"], ["stack", "example.com", "--server"],
     ["deploy", "example.com", "--unknown"], ["deploy", "example.com", "--server"],
     ["deploy", "example.com", "--after", "2026-01-02"], ["deploy", "example.com", "--after", "2026-02-30T00:00Z"],

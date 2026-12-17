@@ -95,3 +95,48 @@ and offers.
 The command writes one JSON object to stdout. Exit code 0 means an observation
 was returned, including `unknown` and `not_wordpress`. Exit code 1 returns
 `{ok:false, reason, message}` for usage, lookup, or SSH connection errors.
+
+## Inspect recent backups
+
+```sh
+spinuptui inspect backup example.com --server web1
+```
+
+`inspect backup` reads the SpinupWP API with a read-only token. It uses the same
+domain lookup and optional server selector as `inspect deploy`. The JSON object
+includes the primary `domain`, `siteId`, and `backups` settings. The `database`
+and `files` flags show which backups are enabled. Flags the API omits, an
+unavailable `nextRunAt`, and an unavailable or disabled `retentionDays` are
+returned as `null`.
+
+`receipts` contains the latest observed completed event for each archive type,
+ordered by finish time. One event can provide both receipts. Each row has an
+`eventId`, UTC `finishedAt`, and `database` and `files` objects with `present`
+and `sizeBytes`. A `present` archive is one SpinupWP reported making. A receipt
+cannot establish whether a restore will work. Sizes come from the event's size
+line and can be approximate because SpinupWP displays rounded values. The command
+converts decimal units such as MB and binary units such as MiB to bytes. Missing
+or unrecognized sizes are `null`. The response omits event logs and storage
+locations.
+
+`latestAttempt` reports the most recent attempt by creation time, with its
+`eventId`, nullable `finishedAt`, and `state`. The state is `completed`,
+`failed`, `running` (including queued work), `missing`, or `unknown`. A newer
+failed or running attempt stays visible when older completed receipts exist.
+
+`historyComplete` reports whether the feed covered the search window.
+`receiptState` is `found` when there is a usable receipt, `missing` when a
+complete window contains no receipt evidence, or `unknown` when there is no
+usable receipt and incomplete history or unreadable evidence prevents a
+conclusion. An incomplete feed can still provide a receipt. Check
+`historyComplete` before assuming that every recent receipt was seen.
+
+The command looks back eight days by event creation time. This covers a weekly
+backup schedule plus a day for timing variation. The API check on a 140-site
+account reached the cutoff in 12 pages. The command allows up to 16 pages of
+100 events for busier periods, with up to 15 additional reads to resolve
+duplicate events at same-timestamp page boundaries.
+
+The command writes one JSON object to stdout. Exit code 0 means an observation
+was returned. Exit code 1 returns `{ok:false, reason, message}` for a usage,
+lookup, or API error.

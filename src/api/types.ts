@@ -105,6 +105,7 @@ export interface Site {
     files: boolean
     database: boolean
     retention_period?: number | null
+    is_backups_retention_period_enabled?: boolean | null
     next_run_time?: string | null
     storage_provider?: { id: number; region: string; bucket: string } | null
   } | null

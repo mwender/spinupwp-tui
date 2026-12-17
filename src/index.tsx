@@ -85,8 +85,8 @@ Usage:
 ${renderCommandList()}
 
 --server picks one site when a domain exists on more than one server (the
-ambiguity message lists them). It works on ssh, ssh-exec, siblings, inspect
-deploy and both pull commands. Add --json to either pull command for a single
+ambiguity message lists them). It works on ssh, ssh-exec, siblings, the inspect
+commands and both pull commands. Add --json to either pull command for a single
 machine-readable result object on stdout; progress always goes to stderr, so a
 long pull never looks hung.
 
