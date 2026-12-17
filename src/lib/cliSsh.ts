@@ -65,13 +65,13 @@ export type SiteResolution =
 
 export async function resolveSiteByDomain(
   domain: string,
-  client: SpinupWPClientLike,
+  client: Pick<SpinupWPClientLike, "listSites" | "getServer">,
   cfg: AppConfig,
   // Narrows an otherwise ambiguous domain to one server, by name — matching
   // either the full name or its first label ("web1" for "web1.example.com"),
   // which is what the ambiguity message itself prints. Callers that expose no
   // way to pass it (ssh, ssh-exec) simply omit it and keep failing as before.
-  opts?: { server?: string | null },
+  opts?: { server?: string | null; requireIp?: boolean },
 ): Promise<SiteResolution> {
   const fail = (
     partial: Omit<SshAccessResult & { ok: false }, "ok" | "domain">,
@@ -122,7 +122,7 @@ export async function resolveSiteByDomain(
       }
       site = matches.find((m) => m.id === narrowed[0]!.siteId)!
       server = await client.getServer(site.server_id)
-      return server.ip_address
+      return server.ip_address || opts?.requireIp === false
         ? { ok: true, site, server }
         : fail({ reason: "server_has_no_ip", message: `Server "${server.name}" has no IP address on file.` })
     }
@@ -140,7 +140,7 @@ export async function resolveSiteByDomain(
     return fail({ reason: "api_error", message })
   }
 
-  if (!server.ip_address) {
+  if (!server.ip_address && opts?.requireIp !== false) {
     return fail({ reason: "server_has_no_ip", message: `Server "${server.name}" has no IP address on file.` })
   }
 
