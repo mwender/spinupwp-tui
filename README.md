@@ -253,6 +253,9 @@ spinuptui incidents <domain> | --all [--hours N]  Print Uptime Kuma down/up
                      monitoring for (config.json's kumaMonitors) — --all
                      sweeps every such site in one Kuma connection, --hours
                      sets the lookback window (default 24)
+spinuptui inspect site <domain> | --all
+                     Print a read-only JSON snapshot of site settings and
+                     current Uptime Kuma monitoring. No SSH is needed.
 spinuptui pull files <domain> [path] [--url <local url>] [--server <name>]
                      [--json]
                      Set up a new local working copy of a site: `git clone` for
@@ -287,12 +290,15 @@ spinuptui --version  Print the version
 spinuptui --help     Show help
 ```
 
-`--server <name>` works on every domain-addressed subcommand (`ssh`,
-`ssh-exec`, `pull files`, `pull db`). A domain can legitimately exist on more
+`--server <name>` works with `ssh`, `ssh-exec`, `pull files`, and `pull db`.
+A domain can legitimately exist on more
 than one server — a clone-wizard destination, a staging twin — and without it
 those commands could only report the ambiguity, not resolve it. It matches the
 full server name or its first label (`web1` for `web1.example.com`), and the
 ambiguity message lists the candidates to pick from.
+
+See [Site inspection](docs/inspect-site.md) for the snapshot's JSON fields and
+what the monitoring statuses mean.
 
 Both `pull` commands write human-readable progress to **stderr** and their
 result to **stdout** — with `--json`, a single result object (`{ok:true, …}` or

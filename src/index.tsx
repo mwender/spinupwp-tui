@@ -206,6 +206,11 @@ if (command === "incidents") {
   process.exit(result.ok ? 0 : 1)
 }
 
+if (command === "inspect") {
+  const { runInspectSite } = await import("./lib/inspectSite.ts")
+  process.exit(await runInspectSite(args.slice(1)))
+}
+
 if (command === "pull") {
   const { positionals: pos, flags } = parseFlags(args.slice(1))
   const json = flags.has("--json")

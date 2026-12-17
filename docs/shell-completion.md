@@ -27,7 +27,7 @@ Open a new shell (or `source` the file) and it's live. Use `eval` rather than `s
 
 | After | It offers |
 | --- | --- |
-| `ssh`, `ssh-exec`, `siblings`, `incidents`, `pull files`, `pull db`, `--site`, `--domain` | your sites' domains, with the server each is on |
+| `ssh`, `ssh-exec`, `siblings`, `incidents`, `inspect site`, `pull files`, `pull db`, `--site`, `--domain` | your sites' domains, with the server each is on |
 | `offline`, `online`, `--server` | your server names |
 | `scheduler show`, `cancel`, `extend`, `run` | job ids, with source, kind and schedule |
 | `--source`, `scheduler source remove`, `claim`, `release` | Scheduler sources |

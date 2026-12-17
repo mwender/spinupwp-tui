@@ -285,15 +285,24 @@ export class SpinupWPClient implements SpinupWPClientLike {
   }
 
   // Follow pagination until exhausted, aggregating all items.
-  private async listAll<T>(path: string, params?: Record<string, string | number | undefined>): Promise<T[]> {
+  private async listAll<T>(path: string, params?: Record<string, string | number | undefined>, requireComplete = false): Promise<T[]> {
     const all: T[] = []
     let page = 1
     while (page <= MAX_PAGES) {
       const res = await this.listPage<T>(path, page, params)
       all.push(...res.data)
-      if (!res.pagination?.next) break
+      if (requireComplete && (!res.pagination || typeof res.pagination.count !== "number")) {
+        throw new ApiError("Missing pagination information.", 0)
+      }
+      if (!res.pagination?.next) {
+        if (requireComplete && all.length !== res.pagination.count) {
+          throw new ApiError("The result count changed during pagination.", 0)
+        }
+        return all
+      }
       page += 1
     }
+    if (requireComplete) throw new ApiError("Pagination limit reached.", 0)
     return all
   }
 
@@ -312,8 +321,8 @@ export class SpinupWPClient implements SpinupWPClientLike {
 
   // ---- Servers ----------------------------------------------------------
 
-  listServers(): Promise<Server[]> {
-    return this.listAll<Server>("/servers")
+  listServers({ requireComplete = false } = {}): Promise<Server[]> {
+    return this.listAll<Server>("/servers", undefined, requireComplete)
   }
 
   async getServer(id: number): Promise<Server> {
@@ -338,8 +347,8 @@ export class SpinupWPClient implements SpinupWPClientLike {
 
   // ---- Sites ------------------------------------------------------------
 
-  listSites(serverId?: number): Promise<Site[]> {
-    return this.listAll<Site>("/sites", serverId ? { server_id: serverId } : undefined)
+  listSites(serverId?: number, { requireComplete = false } = {}): Promise<Site[]> {
+    return this.listAll<Site>("/sites", serverId ? { server_id: serverId } : undefined, requireComplete)
   }
 
   async getSite(id: number): Promise<Site> {

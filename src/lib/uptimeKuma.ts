@@ -155,13 +155,18 @@ export class KumaClient {
   }
 
   // The post-login event burst (one heartbeatList per monitor) arrives over ~a
-  // second. Wait until we've heard from `expected` monitors (not just one — a
-  // single early arrival is a partial snapshot) or the deadline passes.
-  async waitForSnapshot(expected: number, ms = 1500): Promise<void> {
+  // second. Wait for the requested monitors or the deadline. A received empty
+  // history still counts as a complete read for that monitor.
+  async waitForSnapshot(expected: number | readonly number[], ms = 1500): Promise<boolean> {
     const deadline = Date.now() + ms
-    while (this.heartbeats.size < Math.max(1, expected) && Date.now() < deadline) {
+    const complete = () => typeof expected === "number"
+      ? this.heartbeats.size >= Math.max(1, expected)
+      : expected.every((id) => this.heartbeats.has(id))
+    while (!complete() && this.socket.connected && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 100))
     }
+    if (!this.socket.connected) throw new KumaError("Kuma disconnected during the snapshot.")
+    return complete()
   }
 
   // `info` (with the version) can land after the login ack; wait briefly so the
