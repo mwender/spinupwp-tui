@@ -116,6 +116,9 @@
 - **Deployment inspection** (`spinuptui inspect deploy <domain>`) — read a site's
   Git settings, Composer script check, and recent deployment events as JSON.
   → [docs/inspect.md](docs/inspect.md)
+- **WordPress stack inspection** (`spinuptui inspect stack <domain>`) — read
+  installed core and plugin versions and check for available updates over SSH.
+  → [docs/inspect.md](docs/inspect.md#inspect-a-wordpress-stack)
 - **Completion toasts** — a non-focus-stealing toast when a background write
   (PHP upgrade, reboot, DNS resolve, …) finishes.
 - **Release notes** — an in-app "what's new" after every update, sourced
@@ -258,6 +261,8 @@ spinuptui incidents <domain> | --all [--hours N]  Print Uptime Kuma down/up
                      sets the lookback window (default 24)
 spinuptui inspect deploy <domain> [--after <time>] [--server <name>]
                      Read Git settings and recent deployment events as JSON.
+spinuptui inspect stack <domain> [--server <name>]
+                     Read installed WordPress versions and check for updates as JSON.
 spinuptui pull files <domain> [path] [--url <local url>] [--server <name>]
                      [--json]
                      Set up a new local working copy of a site: `git clone` for

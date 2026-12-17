@@ -2,8 +2,11 @@ import { ApiError, SpinupWPClient } from "../api/client.ts"
 import type { Event, Site } from "../api/types.ts"
 import { loadConfig, type AppConfig } from "../config.ts"
 import { resolveSiteByDomain } from "./cliSsh.ts"
+import { resolveStack } from "./inspectStack.ts"
 
-export const USAGE = "Usage: spinuptui inspect deploy <domain> [--after <time>] [--server <name>]"
+const DEPLOY_USAGE = "Usage: spinuptui inspect deploy <domain> [--after <time>] [--server <name>]"
+const STACK_USAGE = "Usage: spinuptui inspect stack <domain> [--server <name>]"
+export const USAGE = `${DEPLOY_USAGE}\n${STACK_USAGE}`
 export const VALUE_FLAGS = new Set(["--after", "--server"])
 
 const DEFAULT_WINDOW_MS = 24 * 60 * 60 * 1000
@@ -290,24 +293,30 @@ export async function runInspect(argv: string[]): Promise<number> {
   const [sub, ...args] = argv
   const positionals: string[] = []
   const flags = new Map<string, string>()
-  const usage = (message = USAGE) => {
+  const usage = (message = sub === "deploy" ? DEPLOY_USAGE : sub === "stack" ? STACK_USAGE : USAGE) => {
     console.log(JSON.stringify({ ok: false, reason: "usage", message }))
     return 1
   }
 
-  if (sub !== "deploy") return usage()
+  if (sub !== "deploy" && sub !== "stack") return usage()
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!
     if (!arg.startsWith("-")) {
       positionals.push(arg)
       continue
     }
-    if (!VALUE_FLAGS.has(arg) || flags.has(arg)) return usage()
+    if (!VALUE_FLAGS.has(arg) || (sub === "stack" && arg === "--after") || flags.has(arg)) return usage()
     const value = args[++i]
     if (!value?.trim() || value.startsWith("-")) return usage(`${arg} needs a value.`)
     flags.set(arg, value)
   }
   if (positionals.length !== 1 || !positionals[0]?.trim()) return usage()
+  if (sub === "stack") {
+    const cfg = loadConfig()
+    const result = await resolveStack(positionals[0], new SpinupWPClient(cfg), cfg, { server: flags.get("--server") })
+    console.log(JSON.stringify(result))
+    return result.ok ? 0 : 1
+  }
   const afterArg = flags.get("--after")
   const after = afterArg === undefined ? Date.now() - DEFAULT_WINDOW_MS : parseAfter(afterArg)
   if (!Number.isFinite(after)) return usage("--after needs an ISO timestamp with timezone, e.g. 2026-12-16T12:00:00Z.")

@@ -118,7 +118,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "inspect",
-    about: "Read site information from SpinupWP (JSON)",
+    about: "Read site deployment or WordPress information (JSON)",
     subs: [
       {
         name: "deploy",
@@ -126,8 +126,17 @@ export const COMMANDS: Command[] = [
         args: [{ name: "domain", values: "site" }],
         flags: [{ name: "--after", value: "time", about: "ISO timestamp with timezone (default: 24 hours ago)" }, server],
       },
+      {
+        name: "stack",
+        about: "Inspect installed WordPress core and plugins and check for updates (JSON)",
+        args: [{ name: "domain", values: "site" }],
+        flags: [server],
+      },
     ],
-    help: [{ usage: "inspect deploy <domain> [--after <time>] [--server <name>]", about: "Print Git settings and recent deployment events (JSON)" }],
+    help: [
+      { usage: "inspect deploy <domain> [--after <time>] [--server <name>]", about: "Print Git settings and recent deployment events (JSON)" },
+      { usage: "inspect stack <domain> [--server <name>]", about: "Print installed WordPress versions and available update offers (JSON)" },
+    ],
   },
   {
     name: "pull",

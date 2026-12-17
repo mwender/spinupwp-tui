@@ -124,10 +124,12 @@ describe("completion", () => {
   test("subcommands", async () => {
     expect(await values("scheduler", "")).toEqual(expect.arrayContaining(["add", "cancel", "list", "show", "extend", "run"]))
   })
-  test("inspect deploy completes sites and server names", async () => {
-    expect(await values("inspect", "")).toEqual(["deploy"])
-    expect(await values("inspect", "deploy", "")).toEqual(["example.com"])
-    expect(await values("inspect", "deploy", "example.com", "--server", "")).toEqual(["web1", "web2"])
+  test("inspect deploy and stack complete sites and server names", async () => {
+    expect(await values("inspect", "")).toEqual(["deploy", "stack"])
+    for (const sub of ["deploy", "stack"]) {
+      expect(await values("inspect", sub, "")).toEqual(["example.com"])
+      expect(await values("inspect", sub, "example.com", "--server", "")).toEqual(["web1", "web2"])
+    }
   })
   test("job ids after scheduler cancel", async () => {
     expect(await values("scheduler", "cancel", "")).toEqual(["nightly-backup"])

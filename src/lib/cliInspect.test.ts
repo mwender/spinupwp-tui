@@ -186,7 +186,8 @@ describe("inspect deploy", () => {
   })
 
   test.each([
-    [], ["other"], ["deploy"], ["deploy", "example.com", "extra"],
+    [], ["other"], ["deploy"], ["deploy", "example.com", "extra"], ["stack"],
+    ["stack", "example.com", "--after", "2026-01-02T00:00Z"], ["stack", "example.com", "--server"],
     ["deploy", "example.com", "--unknown"], ["deploy", "example.com", "--server"],
     ["deploy", "example.com", "--after", "2026-01-02"], ["deploy", "example.com", "--after", "2026-02-30T00:00Z"],
   ].map((args) => [args] as const))("rejects %j before making API calls", async (args) => {
