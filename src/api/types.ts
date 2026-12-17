@@ -105,6 +105,7 @@ export interface Site {
     files: boolean
     database: boolean
     retention_period?: number | null
+    is_backups_retention_period_enabled?: boolean | null
     next_run_time?: string | null
     storage_provider?: { id: number; region: string; bucket: string } | null
   } | null
@@ -112,6 +113,7 @@ export interface Site {
   wp_theme_updates?: number
   wp_plugin_updates?: number
   git?: {
+    enabled?: boolean
     repo: string | null
     branch: string | null
     deploy_script?: string | null
@@ -249,10 +251,12 @@ export interface Event {
   id: number
   initiated_by: string | null
   server_id: number | null
+  site_id?: number | null
   name: string
   status: string
   output: string | null
   created_at: string
   started_at: string | null
   finished_at: string | null
+  commit?: string | null
 }

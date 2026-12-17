@@ -11,6 +11,11 @@ version; such changes are called out here.
 
 ## [Unreleased]
 
+### Added
+- **`spinuptui inspect deploy <domain>`.** Read a site's Git settings, check its deploy script for unbounded Composer commands, and see recent deployment events as JSON. See [docs/inspect.md](docs/inspect.md).
+- **`spinuptui inspect stack <domain>`.** Read installed WordPress core and plugin versions and check for available updates over SSH. See [docs/inspect.md](docs/inspect.md#inspect-a-wordpress-stack).
+- **`spinuptui inspect backup <domain>`.** Read a site's backup settings, latest backup attempt, and completed database and files receipts as JSON. See [docs/inspect.md](docs/inspect.md#inspect-recent-backups).
+
 ## [1.4.0-alpha.5] - 2026-12-02
 
 A pre-release on npm's `next` tag; `@latest` and Homebrew stay on 1.3.0.

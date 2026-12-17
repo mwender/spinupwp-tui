@@ -113,6 +113,15 @@
   the same engines the guided flow drives. Built so another agent/script can go
   from just a domain to "what's wrong and how do I get in", or to a working local
   copy, with no manual lookup. → [CLI subcommands](#cli-subcommands)
+- **Deployment inspection** (`spinuptui inspect deploy <domain>`) — read a site's
+  Git settings, Composer script check, and recent deployment events as JSON.
+  → [docs/inspect.md](docs/inspect.md)
+- **WordPress stack inspection** (`spinuptui inspect stack <domain>`) — read
+  installed core and plugin versions and check for available updates over SSH.
+  → [docs/inspect.md](docs/inspect.md#inspect-a-wordpress-stack)
+- **Backup inspection** (`spinuptui inspect backup <domain>`) — read a site's
+  backup settings, latest attempt, and recent completed archive receipts.
+  → [docs/inspect.md](docs/inspect.md#inspect-recent-backups)
 - **Completion toasts** — a non-focus-stealing toast when a background write
   (PHP upgrade, reboot, DNS resolve, …) finishes.
 - **Release notes** — an in-app "what's new" after every update, sourced
@@ -253,6 +262,12 @@ spinuptui incidents <domain> | --all [--hours N]  Print Uptime Kuma down/up
                      monitoring for (config.json's kumaMonitors) — --all
                      sweeps every such site in one Kuma connection, --hours
                      sets the lookback window (default 24)
+spinuptui inspect deploy <domain> [--after <time>] [--server <name>]
+                     Read Git settings and recent deployment events as JSON.
+spinuptui inspect stack <domain> [--server <name>]
+                     Read installed WordPress versions and check for updates as JSON.
+spinuptui inspect backup <domain> [--server <name>]
+                     Read backup settings and recent archive receipts as JSON.
 spinuptui pull files <domain> [path] [--url <local url>] [--server <name>]
                      [--json]
                      Set up a new local working copy of a site: `git clone` for

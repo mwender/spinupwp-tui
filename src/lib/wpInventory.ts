@@ -52,7 +52,7 @@ function normalize(raw: RawItem[]): WpItem[] {
 }
 
 // Split the batched remote output into its ===LABEL sections.
-function splitSections(out: string): Record<string, string[]> {
+export function splitInventorySections(out: string): Record<string, string[]> {
   const sections: Record<string, string[]> = {}
   let current = ""
   for (const rawLine of out.split("\n")) {
@@ -136,7 +136,7 @@ export async function fetchWpInventory(
     return { ok: false, target, error: reason }
   }
 
-  const s = splitSections(stdout)
+  const s = splitInventorySections(stdout)
   if ("NOTWP" in s) {
     return { ok: false, target, error: `No WordPress core found under ${root} — is this a WordPress site?` }
   }
