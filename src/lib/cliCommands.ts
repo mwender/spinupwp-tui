@@ -117,6 +117,19 @@ export const COMMANDS: Command[] = [
     help: [{ usage: "incidents <domain> | --all [--hours N]", about: "Print Uptime Kuma down/up incidents for a site or the whole fleet (JSON)" }],
   },
   {
+    name: "inspect",
+    about: "Read site information from SpinupWP (JSON)",
+    subs: [
+      {
+        name: "deploy",
+        about: "Inspect a site's Git settings and recent deployment events (JSON)",
+        args: [{ name: "domain", values: "site" }],
+        flags: [{ name: "--after", value: "time", about: "ISO timestamp with timezone (default: 24 hours ago)" }, server],
+      },
+    ],
+    help: [{ usage: "inspect deploy <domain> [--after <time>] [--server <name>]", about: "Print Git settings and recent deployment events (JSON)" }],
+  },
+  {
     name: "pull",
     about: "Make or refresh a local copy of a site",
     subs: [
