@@ -112,6 +112,7 @@ export interface Site {
   wp_theme_updates?: number
   wp_plugin_updates?: number
   git?: {
+    enabled?: boolean
     repo: string | null
     branch: string | null
     deploy_script?: string | null
