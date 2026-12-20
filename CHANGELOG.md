@@ -11,6 +11,9 @@ version; such changes are called out here.
 
 ## [Unreleased]
 
+### Added
+- **`spinuptui inspect site <domain> | --all`** prints a read-only JSON snapshot of site settings and current Uptime Kuma monitoring without SSH. See [Site inspection](docs/inspect-site.md).
+
 ## [1.4.0-alpha.5] - 2026-12-02
 
 A pre-release on npm's `next` tag; `@latest` and Homebrew stay on 1.3.0.

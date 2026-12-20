@@ -117,6 +117,17 @@ export const COMMANDS: Command[] = [
     help: [{ usage: "incidents <domain> | --all [--hours N]", about: "Print Uptime Kuma down/up incidents for a site or the whole fleet (JSON)" }],
   },
   {
+    name: "inspect",
+    about: "Read current site information (JSON)",
+    subs: [{
+      name: "site",
+      about: "Read site settings and current monitoring (JSON)",
+      args: [{ name: "domain", values: "site" }],
+      flags: [{ name: "--all", about: "inspect every site in the account" }],
+    }],
+    help: [{ usage: "inspect site <domain> | --all", about: "Print site settings and current monitoring for one site or the whole fleet (JSON)" }],
+  },
+  {
     name: "pull",
     about: "Make or refresh a local copy of a site",
     subs: [
