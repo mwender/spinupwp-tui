@@ -446,16 +446,22 @@ export class SpinupWPClient implements SpinupWPClientLike {
 
   // ---- Events -----------------------------------------------------------
 
+  getEventPage(page: number, limit = 100): Promise<ApiList<Event>> {
+    return this.listPage<Event>("/events", page, { limit })
+  }
+
+  async *eventPages(maxPages: number): AsyncGenerator<ApiList<Event>> {
+    for (let page = 1; page <= maxPages; page++) {
+      const res = await this.getEventPage(page)
+      yield res
+      if (!res.pagination?.next) break
+    }
+  }
+
   // Events can be numerous; cap to the most recent few pages for the feed.
   async listEvents(maxPages = 3): Promise<Event[]> {
     const all: Event[] = []
-    let page = 1
-    while (page <= maxPages) {
-      const res = await this.listPage<Event>("/events", page)
-      all.push(...res.data)
-      if (!res.pagination?.next) break
-      page += 1
-    }
+    for await (const res of this.eventPages(maxPages)) all.push(...res.data)
     return all
   }
 

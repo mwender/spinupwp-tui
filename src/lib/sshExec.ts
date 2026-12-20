@@ -8,7 +8,7 @@
 
 import type { AppConfig } from "../config.ts"
 import type { SpinupWPClientLike } from "../api/client.ts"
-import { resolveSshTargetInfo, type SshAccessReason, type SshAccessCandidate } from "./cliSsh.ts"
+import { resolveSshTargetInfo, type SshAccessReason, type SshAccessCandidate, type SshTargetInfo } from "./cliSsh.ts"
 import { SSH_OPTS } from "./probe.ts"
 import { classifySshCommand } from "./sshExecPolicy.ts"
 import { logSshExecAttempt } from "./sshExecLog.ts"
@@ -52,7 +52,15 @@ export async function execSshCommand(
     logSshExecAttempt({ domain, command, decision: "error", reason: resolution.result.reason, message: resolution.result.message })
     return { ...resolution.result, command }
   }
-  const { primaryDomain, sshTarget, port } = resolution.info
+  return execResolvedSshCommand(resolution.info, command)
+}
+
+export async function execResolvedSshCommand(
+  info: Pick<SshTargetInfo, "domain" | "primaryDomain" | "sshTarget" | "port">,
+  command: string,
+  { logOutput = true } = {},
+): Promise<SshExecResult> {
+  const { domain, primaryDomain, sshTarget, port } = info
 
   const verdict = classifySshCommand(command)
   if (verdict.decision === "deny") {
@@ -89,7 +97,7 @@ export async function execSshCommand(
   const stderr = await new Response(proc.stderr as ReadableStream<Uint8Array>).text()
   const durationMs = Date.now() - start
 
-  logSshExecAttempt({ domain: primaryDomain, command, decision: "allowed", exitCode, stdout, stderr, durationMs })
+  logSshExecAttempt({ domain: primaryDomain, command, decision: "allowed", exitCode, durationMs, ...(logOutput ? { stdout, stderr } : {}) })
 
   return { ok: true, domain, primaryDomain, sshTarget, command, exitCode, stdout, stderr, durationMs }
 }
