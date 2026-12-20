@@ -15,6 +15,7 @@ import { ApiError } from "../api/client.ts"
 import {
   resolveSiteByDomain,
   probeSshTarget,
+  sshOptions,
   type SshAccessReason,
   type SshAccessCandidate,
   type SshProbeStatus,
@@ -66,6 +67,8 @@ export type SiblingsResult =
       ok: true
       domain: string
       primaryDomain: string
+      siteId: number
+      serverId: number
       server: SiblingsServer
       siteCount: number
       sites: SiblingSite[]
@@ -78,26 +81,6 @@ export type SiblingsResult =
       remedy?: string
       candidates?: SshAccessCandidate[]
     }
-
-// Every probe hits the same sshd, so they're capped rather than all fired at
-// once: OpenSSH's default MaxStartups (10:30:100) starts dropping connections
-// that are still authenticating past 10, which would turn a big server's
-// result into random connection failures. A small burst of refused logins is
-// also gentler on any fail2ban-style guard watching that sshd.
-const PROBE_CONCURRENCY = 4
-
-async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out = new Array<R>(items.length)
-  let next = 0
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++
-      out[i] = await fn(items[i]!)
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
-  return out
-}
 
 function describe(site: Site, server: Server, cfg: AppConfig, queryId: number): SiblingSite {
   return {
@@ -117,8 +100,11 @@ export async function resolveSiblings(
   domain: string,
   client: SpinupWPClientLike,
   cfg: AppConfig,
-  opts?: { server?: string | null; probe?: boolean },
+  opts?: { server?: string | null; probe?: boolean; identity?: string },
 ): Promise<SiblingsResult> {
+  const options = opts?.probe ? await sshOptions(opts.identity, false) : null
+  if (options && !options.ok) return { ...options, domain }
+
   const resolved = await resolveSiteByDomain(domain, client, cfg, { server: opts?.server ?? null })
   if (!resolved.ok) return resolved.result
 
@@ -152,20 +138,21 @@ export async function resolveSiblings(
   const sites = sorted.map((s) => describe(s, server, cfg, site.id))
   const port = server.ssh_port && server.ssh_port !== 22 ? server.ssh_port : null
 
-  // resolveSiteByDomain has already refused a server with no IP, so every
-  // sshTarget here is a real user@ip.
-  if (opts?.probe) {
-    const probes = await mapLimit(sites, PROBE_CONCURRENCY, (s) => probeSshTarget(s.sshTarget, port))
-    probes.forEach((p, i) => {
-      sites[i]!.ssh = p.status
-      if (p.message) sites[i]!.sshMessage = p.message
-    })
+  // Every probe hits the same sshd. Finish one before starting the next.
+  if (options) {
+    for (const s of sites) {
+      const probe = await probeSshTarget(s.sshTarget, port, options)
+      s.ssh = probe.status
+      if (probe.message) s.sshMessage = probe.message
+    }
   }
 
   return {
     ok: true,
     domain,
     primaryDomain: site.domain,
+    siteId: site.id,
+    serverId: server.id,
     server: {
       id: server.id,
       name: server.name,

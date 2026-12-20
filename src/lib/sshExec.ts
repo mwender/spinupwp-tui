@@ -8,8 +8,7 @@
 
 import type { AppConfig } from "../config.ts"
 import type { SpinupWPClientLike } from "../api/client.ts"
-import { resolveSshTargetInfo, type SshAccessReason, type SshAccessCandidate } from "./cliSsh.ts"
-import { SSH_OPTS } from "./probe.ts"
+import { resolveSshTargetInfo, sshOptions, type SshAccessReason, type SshAccessCandidate } from "./cliSsh.ts"
 import { classifySshCommand } from "./sshExecPolicy.ts"
 import { logSshExecAttempt } from "./sshExecLog.ts"
 import { spawn } from "./spawn.ts"
@@ -21,6 +20,8 @@ export type SshExecResult =
       ok: true
       domain: string
       primaryDomain: string
+      siteId: number
+      serverId: number
       sshTarget: string
       command: string
       exitCode: number
@@ -45,14 +46,20 @@ export async function execSshCommand(
   command: string,
   client: SpinupWPClientLike,
   cfg: AppConfig,
-  opts?: { server?: string | null },
+  opts?: { server?: string | null; identity?: string },
 ): Promise<SshExecResult> {
+  const options = await sshOptions(opts?.identity)
+  if (!options.ok) {
+    logSshExecAttempt({ domain, command, decision: "error", reason: options.reason, message: options.message })
+    return { ...options, domain, command }
+  }
+
   const resolution = await resolveSshTargetInfo(domain, client, cfg, opts)
   if (!resolution.ok) {
     logSshExecAttempt({ domain, command, decision: "error", reason: resolution.result.reason, message: resolution.result.message })
     return { ...resolution.result, command }
   }
-  const { primaryDomain, sshTarget, port } = resolution.info
+  const { primaryDomain, siteId, serverId, sshTarget, port } = resolution.info
 
   const verdict = classifySshCommand(command)
   if (verdict.decision === "deny") {
@@ -64,7 +71,8 @@ export async function execSshCommand(
   const start = Date.now()
   let proc: ReturnType<typeof Bun.spawn>
   try {
-    proc = spawn(["ssh", ...SSH_OPTS, ...portOpt, sshTarget, command], {
+    proc = spawn(["ssh", ...options.args, ...portOpt, sshTarget, command], {
+      env: options.env,
       stdout: "pipe",
       stderr: "pipe",
       stdin: "ignore",
@@ -91,5 +99,5 @@ export async function execSshCommand(
 
   logSshExecAttempt({ domain: primaryDomain, command, decision: "allowed", exitCode, stdout, stderr, durationMs })
 
-  return { ok: true, domain, primaryDomain, sshTarget, command, exitCode, stdout, stderr, durationMs }
+  return { ok: true, domain, primaryDomain, siteId, serverId, sshTarget, command, exitCode, stdout, stderr, durationMs }
 }
