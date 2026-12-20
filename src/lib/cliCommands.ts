@@ -117,6 +117,28 @@ export const COMMANDS: Command[] = [
     help: [{ usage: "incidents <domain> | --all [--hours N]", about: "Print Uptime Kuma down/up incidents for a site or the whole fleet (JSON)" }],
   },
   {
+    name: "inspect",
+    about: "Read site deployment or WordPress information (JSON)",
+    subs: [
+      {
+        name: "deploy",
+        about: "Inspect a site's Git settings and recent deployment events (JSON)",
+        args: [{ name: "domain", values: "site" }],
+        flags: [{ name: "--after", value: "time", about: "ISO timestamp with timezone (default: 24 hours ago)" }, server],
+      },
+      {
+        name: "stack",
+        about: "Inspect installed WordPress core and plugins and check for updates (JSON)",
+        args: [{ name: "domain", values: "site" }],
+        flags: [server],
+      },
+    ],
+    help: [
+      { usage: "inspect deploy <domain> [--after <time>] [--server <name>]", about: "Print Git settings and recent deployment events (JSON)" },
+      { usage: "inspect stack <domain> [--server <name>]", about: "Print installed WordPress versions and available update offers (JSON)" },
+    ],
+  },
+  {
     name: "pull",
     about: "Make or refresh a local copy of a site",
     subs: [
