@@ -85,8 +85,8 @@ Usage:
 ${renderCommandList()}
 
 --server picks one site when a domain exists on more than one server (the
-ambiguity message lists them); it works on ssh, ssh-exec and both pull
-commands. Add --json to either pull command for a single
+ambiguity message lists them). It works on ssh, ssh-exec, siblings, inspect
+deploy and both pull commands. Add --json to either pull command for a single
 machine-readable result object on stdout; progress always goes to stderr, so a
 long pull never looks hung.
 
@@ -204,6 +204,11 @@ if (command === "incidents") {
   const result = await resolveIncidents(cfg, { domain: domainArg, hours })
   console.log(JSON.stringify(result))
   process.exit(result.ok ? 0 : 1)
+}
+
+if (command === "inspect") {
+  const { runInspect } = await import("./lib/cliInspect.ts")
+  process.exit(await runInspect(args.slice(args.indexOf("inspect") + 1)))
 }
 
 if (command === "pull") {
