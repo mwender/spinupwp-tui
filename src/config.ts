@@ -120,6 +120,10 @@ export interface AppConfig {
   // Where modules put the user's work (Scheduler's jobs and reports…); null =
   // the default, ~/SpinupTUI. SPINUPTUI_HOME overrides. See modules/contract.ts.
   homeDir: string | null
+  // The color theme's saved name (lib/theme.ts), set with `spinuptui theme
+  // <name>`. Machine-level: it's about this terminal, not an account. Stored as
+  // written; unknown names are reported at launch and fall back to the default.
+  theme: string | null
 }
 
 export interface BeaconTelegramChannel {
@@ -288,6 +292,7 @@ export interface StoredConfig {
   scheduler?: SchedulerStored
   sentinel?: SentinelStored
   homeDir?: string
+  theme?: string
 }
 
 // ---- Accounts (profiles) -------------------------------------------------------
@@ -578,6 +583,7 @@ export function loadConfig(): AppConfig {
     scheduler: stored.scheduler ?? null,
     sentinel: stored.sentinel ?? null,
     homeDir: stored.homeDir?.trim() || null,
+    theme: stored.theme?.trim() || null,
   }
 }
 

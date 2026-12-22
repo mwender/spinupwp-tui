@@ -21,7 +21,12 @@ import { runOffline, runOnline } from "./lib/cliOffline.ts"
 import { runScheduler } from "./lib/cliScheduler.ts"
 import { nearCommands, renderCommandList } from "./lib/cliCommands.ts"
 
-const args = process.argv.slice(2)
+const argv = process.argv.slice(2)
+// `--theme <name>` is a launch option for the dashboard, not part of any
+// command: lift it out first so its value isn't read as the command.
+const themeAt = argv[0] === "__complete" ? -1 : argv.indexOf("--theme")
+const themeFlag = themeAt >= 0 ? (argv[themeAt + 1] ?? "") : null
+const args = themeAt >= 0 ? [...argv.slice(0, themeAt), ...argv.slice(themeAt + 2)] : argv
 const positionals = args.filter((a) => !a.startsWith("-"))
 const command = positionals[0]
 
@@ -304,6 +309,11 @@ if (command === "sentinel") {
   process.exit(await runSentinel(args.slice(args.indexOf("sentinel") + 1)))
 }
 
+if (command === "theme") {
+  const { runTheme } = await import("./lib/cliTheme.ts")
+  process.exit(await runTheme(args.slice(args.indexOf("theme") + 1)))
+}
+
 // Anything else on the command line is a mistake: a typo, or a command from a
 // newer release. Say so rather than launch the dashboard, which looks like a
 // hang when the caller is a script or a shell's rc file.
@@ -316,5 +326,23 @@ if (command && command !== "login") {
 
 // `spinuptui login` forces the onboarding wizard even when a token already exists,
 // so the token can be (re)saved to the config file for global use.
+// The theme is applied before the dashboard is imported: some views capture
+// colors when their module loads (see lib/theme.ts).
+{
+  const { applyTheme, resolveThemeChoice } = await import("./lib/theme.ts")
+  const { describeUnknown } = await import("./lib/cliTheme.ts")
+  if (themeFlag !== null && (!themeFlag || themeFlag.startsWith("-"))) {
+    console.error("spinuptui: --theme needs a name. Run `spinuptui theme` for the list.")
+    process.exit(1)
+  }
+  const choice = resolveThemeChoice({ flag: themeFlag, env: process.env.SPINUPTUI_THEME, config: loadConfig().theme })
+  if (choice.unknown) {
+    // A typo on the command line is worth stopping for; a stale env var or
+    // saved value just falls back, with a note that stays visible after quit.
+    console.error(`spinuptui: ${describeUnknown(choice.unknown)}`)
+    if (choice.unknown.source === "flag") process.exit(1)
+  }
+  applyTheme(choice.name)
+}
 const { startDashboard } = await import("./ui/main.tsx")
 await startDashboard({ forceLogin: command === "login" })

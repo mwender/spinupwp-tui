@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { COMMANDS, EXPECT_TYPES, findCommand, nearCommands, renderCommandList, SCHEDULER_KINDS, TODO_KINDS, type Command, type Flag } from "./cliCommands.ts"
+import { COMMANDS, EXPECT_TYPES, THEMES, findCommand, nearCommands, renderCommandList, SCHEDULER_KINDS, TODO_KINDS, type Command, type Flag } from "./cliCommands.ts"
 import { complete, formatCompletion, type Resolver } from "./cliComplete.ts"
 import * as scheduler from "./cliScheduler.ts"
 import * as beacon from "./cliBeacon.ts"
@@ -10,6 +10,8 @@ import * as todos from "./cliTodos.ts"
 import * as sentinel from "./cliSentinel.ts"
 import * as offline from "./cliOffline.ts"
 import * as samurai from "./cliSamurai.ts"
+import * as themeCli from "./cliTheme.ts"
+import { THEME_NAMES } from "./theme.ts"
 import { KINDS } from "./schedulerJobs.ts"
 import { TODO_KINDS as LEDGER_KINDS } from "./todos.ts"
 import { EXPECT_TYPES as SENTINEL_EXPECT_TYPES } from "./sentinelExpect.ts"
@@ -30,6 +32,15 @@ const MODULES: { name: string; usage: string; valueFlags: Set<string> }[] = [
   { name: "sentinel", usage: sentinel.USAGE, valueFlags: sentinel.VALUE_FLAGS },
   { name: "samurai", usage: samurai.USAGE, valueFlags: samurai.VALUE_FLAGS },
 ]
+
+// `theme` takes a name, not subcommands, so it's checked on its own.
+test("theme: the table's names match lib/theme.ts and its usage", () => {
+  expect([...THEMES].sort()).toEqual([...THEME_NAMES].sort())
+  const cmd = findCommand(["theme"])!
+  expect(cmd.args?.[0]?.values).toEqual([...THEMES, "reset"])
+  expect(themeCli.USAGE).toMatch(/spinuptui theme reset/)
+  expect(themeCli.USAGE).toMatch(/spinuptui --theme <name>/)
+})
 
 describe("the command table matches each module's usage", () => {
   for (const m of MODULES) {
