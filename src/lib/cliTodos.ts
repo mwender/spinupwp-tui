@@ -6,7 +6,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { isAbsolute, join, relative } from "node:path"
 import { loadConfig } from "../config.ts"
 import { effectiveState, extractTodos, fillPlaceholders, TODO_KINDS, todoNote, planEntries, readLedger, sortById, withLedger, type Todo } from "./todos.ts"
-import { changeTodo, commitLedger, signedBy, stateLabel, type TodoAction } from "./todoActions.ts"
+import { changeTodo, commitLedger, setFix, signedBy, stateLabel, type TodoAction } from "./todoActions.ts"
 import { loadSessions, openTodoSession, STOP_NOTE } from "./todoSession.ts"
 import { sentinelSettings } from "./sentinelState.ts"
 
@@ -19,6 +19,11 @@ export const USAGE = `Usage:
   spinuptui todos snooze <id> --until YYYY-MM-DD [comment]
   spinuptui todos comment <id> <text>
   spinuptui todos reopen <id> [comment]
+  spinuptui todos fix <id> --template <name> [--params <json>] [--title <text>]
+                           [--replace] [comment] [--json]
+                           attach one of Samurai's rules to a to-do, so it can
+                           be reviewed and applied; changes nothing on the server.
+                           --replace swaps a fix it already has
   spinuptui todos session <id> [--json]
                            talk it through with Claude: starts a session you
                            can open in the Claude app, or shows the running one
@@ -26,9 +31,9 @@ export const USAGE = `Usage:
                            record the to-dos block left in a report
 
   --as claude              sign a change as a Claude session, not as you
-                           (comment, done and reopen only)`
+                           (comment, done, reopen and fix only)`
 
-export const VALUE_FLAGS = new Set(["--state", "--kind", "--site", "--server", "--until", "--as"])
+export const VALUE_FLAGS = new Set(["--state", "--kind", "--site", "--server", "--until", "--as", "--template", "--params", "--title"])
 
 function parse(list: string[]) {
   const positionals: string[] = []
@@ -96,6 +101,8 @@ export async function runTodos(argv: string[]): Promise<number> {
       }
       return 0
     }
+    case "fix":
+      return attachFix(id, rest.join(" "), p.flags, json, now)
     case "done":
     case "wontfix":
     case "snooze":
@@ -124,6 +131,26 @@ async function change(sub: string, rawId: string | undefined, text: string, flag
   else console.log(sub === "comment" ? `Comment added to ${id}.` : `${id} is now ${stateLabel(effectiveState(after, now), after.until)}.`)
   // A Claude session closing its own to-do relays this, so the operator knows it will stop.
   if (!json && as === "claude" && sub === "done" && loadSessions()[id]) console.log(STOP_NOTE(id))
+  return 0
+}
+
+async function attachFix(rawId: string | undefined, text: string, flags: Map<string, string>, json: boolean, now: Date): Promise<number> {
+  const as = flags.get("--as") ?? "operator"
+  const template = flags.get("--template")
+  if (!rawId || !template) return fail(json, "usage", USAGE)
+  if (as !== "operator" && as !== "claude") return fail(json, "usage", "--as is operator or claude.")
+  let params: unknown = {}
+  try {
+    params = JSON.parse(flags.get("--params") || "{}")
+  } catch {
+    return fail(json, "usage", "--params must be JSON.")
+  }
+  const r = setFix(rawId, { fix: { template, params }, title: flags.get("--title"), text, by: signedBy(as), now, replace: flags.has("--replace") })
+  if (!r.ok) return fail(json, r.reason, r.message)
+  const id = r.event.id
+  await commit(`todos: ${id} fix`)
+  if (json) console.log(JSON.stringify({ ok: true, todo: readLedger().items.get(id) }))
+  else console.log(`${id} now has a Samurai fix (${template}). Review it with: spinuptui samurai propose ${id}`)
   return 0
 }
 

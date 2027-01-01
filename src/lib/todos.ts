@@ -38,6 +38,8 @@ export type TodoEvent =
   | (Base & { event: "comment"; text: string })
   | (Base & { event: "done" | "wontfix" | "reopened" | "regressed"; text?: string; report?: string })
   | (Base & { event: "snoozed"; until: string; text?: string })
+  // A diagnosis found the rule: the to-do becomes an nginx one Samurai can apply.
+  | (Base & { event: "fix-set"; fix: Fix; title?: string; text?: string })
   | (Base & { event: "fix-applied" | "fix-rolled-back"; proposal: string; text?: string })
 
 export interface Comment {
@@ -130,6 +132,11 @@ export function fold(events: TodoEvent[]): Map<string, Todo> {
     f.history.push(e)
     f.updatedAt = e.at
     if ("report" in e && e.report && !f.reports.includes(e.report)) f.reports.push(e.report)
+    if (e.event === "fix-set") {
+      f.kind = "nginx"
+      f.fix = e.fix
+      if (e.title) f.title = e.title
+    }
     if ("text" in e && e.text) f.comments.push({ at: e.at, by: e.by, text: e.text })
     const to = stateAfter(e)
     if (to) {
@@ -238,6 +245,7 @@ const FIX_RULES: Record<string, (p: Record<string, unknown>) => string | null> =
   "gone-paths": (p) => paths(p.paths),
   "block-user-agent": (p) => (typeof p.pattern === "string" && p.pattern.length >= 3 && !/[\n;{}]/.test(p.pattern) ? null : "pattern must be a plain string"),
   "cloudflare-real-ip": () => null,
+  "share-page-cache": (p) => (Object.keys(p).length ? "share-page-cache takes no parameters" : null),
 }
 
 function paths(v: unknown): string | null {
@@ -415,7 +423,7 @@ export const BLOCK_INSTRUCTIONS = `After the report, end your answer with a fenc
 - One already on record: {"ref": "T-12", "event": "still-open", "text": "what this incident adds"}, and tag the bullet [T-12]. Don't create a new item for something already on record.
 - One marked done whose problem is back: {"ref": "T-7", "event": "regressed", "text": "the evidence"}.
 
-Only for kind nginx, and only when the change is one of these, add a fix: {"template": "deny-paths", "params": {"paths": ["= /exact", "^~ /prefix/", "~ ^/regex\\\\.php$"], "status": 403}}, {"template": "gone-paths", "params": {"paths": [...]}}, {"template": "block-user-agent", "params": {"pattern": "..."}}, or {"template": "cloudflare-real-ip", "params": {}} when a proxied site's log shows only Cloudflare addresses. Any other nginx change has no fix; describe it in detail instead.
+Only for kind nginx, and only when the change is one of these, add a fix: {"template": "deny-paths", "params": {"paths": ["= /exact", "^~ /prefix/", "~ ^/regex\\\\.php$"], "status": 403}}, {"template": "gone-paths", "params": {"paths": [...]}}, {"template": "block-user-agent", "params": {"pattern": "..."}}, {"template": "cloudflare-real-ip", "params": {}} when a proxied site's log shows only Cloudflare addresses, or {"template": "share-page-cache", "params": {}} when a page that's already cached is a MISS for a client that sends a different Accept header. Confirm that one with GET requests to one page (nginx caches HEAD, so curl -I, separately): the page answers "Vary: accept", a GET is a HIT, and a GET with an Accept header nobody has sent is a MISS and then a HIT. Any other nginx change has no fix; describe it in detail instead.
 
 If there are no follow-ups, write the block with an empty list.`
 

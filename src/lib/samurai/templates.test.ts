@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { parsePath, render, samplePath, type RenderResult } from "./templates.ts"
+import { parsePath, render, samplePath, unsharedVary, type RenderResult } from "./templates.ts"
 
 const ok = (r: RenderResult) => {
   if (!r.ok) throw new Error(r.message)
@@ -118,6 +118,31 @@ describe("cloudflare-real-ip", () => {
     expect(render({ template: "cloudflare-real-ip", params: {} }).ok).toBe(false)
     expect(render({ template: "cloudflare-real-ip", params: {} }, { cloudflareRanges: ranges.slice(0, 2) }).ok).toBe(false)
     expect(render({ template: "cloudflare-real-ip", params: {} }, { cloudflareRanges: [...ranges, "0.0.0.0/0; allow all"] }).ok).toBe(false)
+  })
+})
+
+describe("share-page-cache", () => {
+  const lines = () => ok(render({ template: "share-page-cache", params: {} })).lines
+  const pattern = () => new RegExp(/"(.+)"/.exec(lines()[1]!)![1]!, "i")
+  test("ignores Vary and sends other formats past the cache", () => {
+    expect(lines()[0]).toBe("fastcgi_ignore_headers Vary;")
+    expect(lines()[1]).toMatch(/^if \(\$http_accept ~\* ".+"\) \{ set \$skip_cache 1; \}$/)
+    expect(lines()[2]).toMatch(/^if \(\$content_type ~\* ".+"\) \{ set \$skip_cache 1; \}$/)
+  })
+  test("browsers, curl and crawlers still use the cache", () => {
+    for (const a of ["*/*", "", "text/html", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"]) expect(pattern().test(a)).toBe(false)
+  })
+  test("everything WordPress answers differently doesn't", () => {
+    for (const a of ["application/json", "application/json, text/plain, */*", "application/ld+json", "text/markdown, */*", "text/xml", "application/rss+xml", "application/atom+xml", "application/rdf+xml", "text/xml+oembed", "application/xml+oembed"]) expect(pattern().test(a)).toBe(true)
+  })
+  test("takes no parameters", () => {
+    expect(refused(render({ template: "share-page-cache", params: { accept: "x" } }))).toContain("no parameters")
+  })
+  test("only Accept, Content-Type and compression can be shared", () => {
+    expect(unsharedVary("Accept-Encoding, accept, content-type")).toEqual([])
+    expect(unsharedVary(null)).toEqual([])
+    expect(unsharedVary("Accept-Encoding, Cookie, User-Agent")).toEqual(["cookie", "user-agent"])
+    expect(unsharedVary("*")).toEqual(["*"])
   })
 })
 

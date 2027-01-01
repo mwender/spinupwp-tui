@@ -11,15 +11,21 @@
 
 import type { Fix } from "../todos.ts"
 
-export const TEMPLATES = ["deny-paths", "gone-paths", "block-user-agent", "cloudflare-real-ip"] as const
+export const TEMPLATES = ["deny-paths", "gone-paths", "block-user-agent", "cloudflare-real-ip", "share-page-cache"] as const
 export type TemplateName = (typeof TEMPLATES)[number]
+
+// cache-shared: a second request with a different Accept header gets the copy
+// the first one left in the page cache. cache-bypass: a request with this
+// Accept header isn't answered from the page cache.
+export const CHECK_KINDS = ["status", "refused", "same-as-before", "cache-shared", "cache-bypass"] as const
 
 // One request made from outside after the rule is live.
 export interface Check {
   label: string
   path: string
   userAgent?: string
-  expect: "status" | "refused" | "same-as-before"
+  expect: (typeof CHECK_KINDS)[number]
+  accept?: string
   status?: number
 }
 
@@ -256,6 +262,54 @@ export async function fetchCloudflareRanges(fetchImpl: typeof fetch = fetch): Pr
   }
 }
 
+// ---- page cache -----------------------------------------------------------------------
+
+// SpinupWP's file with the page cache's settings; only there when a site's page
+// cache is on. It sorts before samurai.conf, so $skip_cache is already set.
+export const PAGE_CACHE_FILE = "server/fastcgi-cache.conf"
+
+// What WordPress and its plugins answer differently on a page's own URL: JSON
+// and XML requests (wp_is_json_request, wp_is_xml_request) and Markdown for AI
+// agents. A browser's Accept has application/xml and application/xhtml+xml,
+// which must not match.
+const OTHER_FORMATS = "json|text/markdown|text/xml|(rss|atom|rdf)\\+xml|\\+oembed"
+
+// A plugin that sends "Vary: Accept" (Jetpack does, on every page) makes nginx
+// keep a separate copy of each page for every Accept header it sees, so most
+// clients miss a page that's already cached. fastcgi_ignore_headers adds to
+// SpinupWP's own list (Cache-Control, Expires) rather than replacing it, and a
+// page cached before the change is replaced by a shared copy the first time a
+// client misses it, so nothing needs purging.
+function sharePageCache(params: Record<string, unknown>): RenderResult {
+  if (Object.keys(params).length) return { ok: false, message: "share-page-cache takes no parameters" }
+  return {
+    ok: true,
+    rendered: {
+      template: "share-page-cache",
+      lines: [
+        "fastcgi_ignore_headers Vary;",
+        `if ($http_accept ~* "${OTHER_FORMATS}") { set $skip_cache 1; }`,
+        `if ($content_type ~* "${OTHER_FORMATS}") { set $skip_cache 1; }`,
+      ],
+      checks: [
+        { label: "two clients with different Accept headers share one cached home page", path: "/", expect: "cache-shared" },
+        { label: "a request for Markdown skips the page cache", path: "/", accept: "text/markdown", expect: "cache-bypass" },
+        { label: "the home page answers as before", path: "/", expect: "same-as-before" },
+      ],
+      notes: ["Each page already in the cache may be rendered once more before everyone shares it."],
+    },
+  }
+}
+
+// Whether a page that says it varies can safely be shared. Accept and
+// Content-Type are what the rule handles; nginx itself adds Accept-Encoding when
+// it compresses. Anything else (Cookie, User-Agent, a language) means visitors
+// really do get different pages.
+export function unsharedVary(vary: string | null): string[] {
+  const fine = ["accept", "content-type", "accept-encoding"]
+  return (vary ?? "").split(",").map((v) => v.trim().toLowerCase()).filter((v) => v && !fine.includes(v))
+}
+
 // ---- entry point -----------------------------------------------------------------------
 
 export function render(fix: Fix, extra: { cloudflareRanges?: string[]; today?: string } = {}): RenderResult {
@@ -268,6 +322,8 @@ export function render(fix: Fix, extra: { cloudflareRanges?: string[]; today?: s
     case "cloudflare-real-ip":
       if (!extra.cloudflareRanges) return { ok: false, message: "Cloudflare's published ranges couldn't be fetched" }
       return cloudflareRealIp(extra.cloudflareRanges, extra.today ?? new Date().toISOString().slice(0, 10))
+    case "share-page-cache":
+      return sharePageCache(fix.params)
     default:
       return { ok: false, message: `Samurai has no template named ${fix.template}` }
   }

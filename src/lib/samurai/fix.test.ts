@@ -10,7 +10,7 @@ import { join } from "node:path"
 import { fold, readLedger, type Todo, type TodoEvent } from "../todos.ts"
 import { gateScriptText, sha256 } from "./gate.ts"
 import type { GateTarget } from "./remote.ts"
-import { applyProposal, listProposals, propose, rollbackProposal, type Fetcher } from "./fix.ts"
+import { applyProposal, cantShare, listProposals, propose, rollbackProposal, samplePages, type Fetcher } from "./fix.ts"
 import { deployCommitted, keyPath, mirrorDir, SAMURAI_FILE, SAMURAI_HEADER, syncMirror } from "./setup.ts"
 
 const DOMAIN = "example.com"
@@ -172,6 +172,17 @@ describe("apply", () => {
     expect(await applyProposal(r.proposal.id, "0".repeat(16), T1(), ctx(site()))).toMatchObject({ ok: false, reason: "hash_mismatch" })
     expect(serverFile()).toBe(SAMURAI_HEADER)
   })
+  test("refuses when the to-do's fix has changed since, or a check it doesn't know", async () => {
+    const r = await propose({ todo: T1(), target, by: "o", fetcher: site(), dir: proposals })
+    if (!r.ok) throw new Error(r.message)
+    const { id, hash } = r.proposal
+    const other = { ...T1(), fix: { template: "deny-paths", params: { paths: ["= /other"], status: 403 } } }
+    expect(await applyProposal(id, hash, other, ctx(site()))).toMatchObject({ ok: false, reason: "stale" })
+    r.proposal.rendered.checks[0]!.expect = "from-the-future" as never
+    writeFileSync(join(proposals, `${id}.json`), JSON.stringify(r.proposal))
+    expect(await applyProposal(id, hash, T1(), ctx(site()))).toMatchObject({ ok: false, reason: "unknown_check" })
+    expect(serverFile()).toBe(SAMURAI_HEADER)
+  })
   test("two fixes on one site end up in one file; a proposal made before the other was applied is stale", async () => {
     const a = await propose({ todo: T1(), target, by: "o", fetcher: site(), dir: proposals })
     await Bun.sleep(1100) // proposal ids are per second
@@ -220,4 +231,162 @@ describe("rollback", () => {
     expect(ledgerState("T-1")?.state).toBe("open")
     expect(await rollbackProposal(r.proposal.id, ctx(site()))).toMatchObject({ ok: false, reason: "not_applied" })
   })
+})
+
+// A site with a page cache that behaves as nginx's does: a copy per Accept
+// header while the page says "Vary: accept", one shared copy once samurai.conf
+// ignores Vary, and $skip_cache honoured.
+function cachingSite(opts: { vary?: string; bypassAll?: boolean; ignoreRules?: boolean; webp?: boolean; links?: Record<string, string>; images?: (webp: boolean) => number; compress?: "always" | "varies"; failAfter?: number } = {}): Fetcher {
+  let requests = 0
+  const stored = new Set<string>()
+  return async (url, init) => {
+    const path = new URL(url).pathname
+    const accept = String((init.headers as Record<string, string>)["accept"] ?? "*/*")
+    const conf = existsSync(join(siteDir, SAMURAI_FILE)) ? readFileSync(join(siteDir, SAMURAI_FILE), "utf8") : ""
+    const on = !opts.ignoreRules && conf.includes("fastcgi_ignore_headers Vary;")
+    const skip = on && new RegExp(/\$http_accept ~\* "(.+)"/.exec(conf)![1]!, "i").test(accept)
+    const gzip = (init.headers as Record<string, string>)["accept-encoding"] === "gzip"
+    const key = `${path} ${on ? "shared" : accept}${opts.compress === "varies" ? gzip : ""}`
+    if (opts.failAfter !== undefined && ++requests > opts.failAfter) return new Response("", { status: 503 })
+    const cache = opts.bypassAll || skip ? "BYPASS" : stored.has(key) ? "HIT" : "MISS"
+    if (cache === "MISS") stored.add(key)
+    const img = opts.webp && accept.includes("webp") ? "a.webp" : "a.jpg"
+    const random = "b.webp ".repeat(opts.images?.(accept.includes("webp")) ?? 0)
+    const links = Object.keys(opts.links ?? {}).map((l) => `<a class="x" href="${l}">x</a>`).join("")
+    return new Response(`<img src="${img}">${random}${links}`, { status: 200, headers: { ...(opts.compress === "always" ? { "content-encoding": "gzip" } : {}), "fastcgi-cache": cache, vary: opts.links?.[path] ?? opts.vary ?? "Accept-Encoding, accept, content-type" } })
+  }
+}
+
+describe("share-page-cache", () => {
+  const T3 = () => todo("T-3", { template: "share-page-cache", params: {} })
+  const go = (fetcher: Fetcher) => propose({ todo: T3(), target, by: "o", fetcher, dir: proposals })
+  const pageCacheOn = () => writeFileSync(join(siteDir, "server", "fastcgi-cache.conf"), "fastcgi_ignore_headers Cache-Control Expires;\nset $skip_cache 0;\n")
+  beforeEach(() => {
+    pageCacheOn()
+    writeFileSync(ledger, JSON.stringify(created(T3())) + "\n")
+  })
+
+  test("applies, proves the copy is shared, and closes the to-do", async () => {
+    const fetcher = cachingSite()
+    const r = await go(fetcher)
+    if (!r.ok) throw new Error(r.message)
+    const a = await applyProposal(r.proposal.id, r.proposal.hash, T3(), ctx(fetcher))
+    if (!a.ok) throw new Error(a.message)
+    expect(a.verification.map((v) => v.got)).toEqual(["HIT", "BYPASS", "200"])
+    expect(serverFile()).toContain("fastcgi_ignore_headers Vary;")
+    expect(ledgerState("T-3")?.state).toBe("done")
+  })
+  test("rolls back when the copies still aren't shared", async () => {
+    const fetcher = cachingSite({ ignoreRules: true })
+    const r = await go(fetcher)
+    if (!r.ok) throw new Error(r.message)
+    expect(await applyProposal(r.proposal.id, r.proposal.hash, T3(), ctx(fetcher))).toMatchObject({ ok: false, reason: "verify_failed", rolledBack: true })
+    expect(serverFile()).toBe(SAMURAI_HEADER)
+  })
+  test("looks past the home page, and looks again when applying", async () => {
+    const varies = cachingSite({ links: { "/about/": "accept", "/members/": "accept, Cookie" } })
+    expect(await go(varies)).toMatchObject({ ok: false, reason: "invalid_fix", message: expect.stringContaining("/members/ also differs by cookie") })
+    const r = await go(cachingSite({ links: { "/about/": "accept" } }))
+    if (!r.ok) throw new Error(r.message)
+    expect(await applyProposal(r.proposal.id, r.proposal.hash, T3(), ctx(varies))).toMatchObject({ ok: false, reason: "invalid_fix" })
+    expect(serverFile()).toBe(SAMURAI_HEADER)
+  })
+  test("allows pages whose images are random, and refuses ones that favour WebP browsers even so", async () => {
+    // A fixed sequence, so the test can't fail by chance: every render differs.
+    const counts = [2, 7, 4, 9, 0, 5, 8, 1, 6, 3]
+    let n = 0
+    const links = { "/a/": "accept", "/b/": "accept", "/c/": "accept", "/d/": "accept", "/e/": "accept" }
+    expect((await go(cachingSite({ links, images: () => counts[n++ % counts.length]! }))).ok).toBe(true)
+    expect(await go(cachingSite({ images: (webp) => (webp ? 10 : 0) + counts[n++ % counts.length]! }))).toMatchObject({ ok: false, reason: "invalid_fix", message: expect.stringContaining("WebP") })
+  })
+  test("says it couldn't check when any later request fails, instead of passing", async () => {
+    let total = 0
+    const fetcher = cachingSite({ links: { "/a/": "accept" } })
+    await syncMirror(DOMAIN, target)
+    expect(await cantShare(DOMAIN, async (u, i) => (total++, fetcher(u, i)))).toBeNull()
+    expect(total).toBe(8)
+    for (let ok = 0; ok < total; ok++) expect(await cantShare(DOMAIN, cachingSite({ links: { "/a/": "accept" }, failAfter: ok }))).toMatchObject({ reason: "couldnt_check", message: expect.stringContaining("503") })
+    for (let ok = 4; ok < 14; ok++) expect(await cantShare(DOMAIN, cachingSite({ webp: true, failAfter: ok }))).toMatchObject({ reason: "couldnt_check" })
+    expect(await cantShare(DOMAIN, async () => Promise.reject(new Error("timeout")))).toMatchObject({ reason: "couldnt_check", message: expect.stringContaining("in time") })
+  })
+  test("refuses a site that compresses its own pages", async () => {
+    for (const compress of ["always", "varies"] as const) expect(await go(cachingSite({ compress }))).toMatchObject({ ok: false, reason: "invalid_fix", message: expect.stringContaining("compress") })
+  })
+  test("sees the compression through a real fetch, which unpacks the body", async () => {
+    await syncMirror(DOMAIN, target)
+    const server = Bun.serve({ port: 0, fetch: () => new Response(Bun.gzipSync(Buffer.from("<html></html>")), { headers: { "content-encoding": "gzip", "fastcgi-cache": "HIT" } }) })
+    try {
+      expect(await cantShare(DOMAIN, (u, i) => fetch(`http://127.0.0.1:${server.port}${new URL(u).pathname}`, i))).toMatchObject({ reason: "invalid_fix", message: expect.stringContaining("compress") })
+    } finally {
+      server.stop(true)
+    }
+  })
+  test("checks the pages it's given, when proposing and when applying", async () => {
+    const extra = (fetcher: Fetcher, pages: string[]) => propose({ todo: T3(), target, by: "o", fetcher, dir: proposals, pages })
+    // /item/1/ isn't linked from the home page, so only naming it finds it.
+    const item: Fetcher = async (u, i) => (u.endsWith("/item/1/") ? cachingSite({ vary: "Cookie" })(u, i) : good(u, i))
+    const good = cachingSite()
+    expect(await extra(item, ["/item/1/"])).toMatchObject({ ok: false, reason: "invalid_fix", message: expect.stringContaining("/item/1/") })
+    expect(await extra(good, ["https://example.com/x/"])).toMatchObject({ ok: false, reason: "usage" })
+    const r = await extra(good, ["/item/1/"])
+    if (!r.ok) throw new Error(r.message)
+    expect(r.proposal.pages).toEqual(["/item/1/"])
+    expect(await applyProposal(r.proposal.id, r.proposal.hash, T3(), ctx(item))).toMatchObject({ ok: false, reason: "invalid_fix" })
+    expect(serverFile()).toBe(SAMURAI_HEADER)
+  })
+  test("rolling back records it first, then purges or keeps the page cache and says which", async () => {
+    let atPurge: unknown
+    const purge = (why: string | null) => async () => {
+      atPurge = [listProposals(proposals)[0]?.status, ledgerState("T-3")?.state]
+      return why
+    }
+    const cases = [
+      [{ purgePageCache: purge(null) }, "was purged"],
+      [{ purgePageCache: purge("SpinupWP didn't confirm the purge") }, "may still hold shared copies (SpinupWP didn't confirm the purge)"],
+      [{ purgePageCache: purge(null), keepCache: true }, "was kept"],
+      [{}, "may still hold shared copies"],
+    ] as const
+    for (const [extra, says] of cases) {
+      atPurge = undefined
+      writeFileSync(ledger, JSON.stringify(created(T3())) + "\n")
+      rmSync(proposals, { recursive: true, force: true })
+      const fetcher = cachingSite()
+      const c = { ...ctx(fetcher), ...extra }
+      const r = await go(fetcher)
+      if (!r.ok) throw new Error(r.message)
+      expect((await applyProposal(r.proposal.id, r.proposal.hash, T3(), c)).ok).toBe(true)
+      const b = await rollbackProposal(r.proposal.id, c)
+      if (!b.ok) throw new Error(b.message)
+      expect(b.note).toContain(says)
+      expect(ledgerState("T-3")?.comments.at(-1)?.text).toContain(says)
+      expect(atPurge).toEqual("purgePageCache" in extra && !("keepCache" in extra) ? ["rolled-back", "open"] : undefined)
+    }
+  })
+  test("an automatic rollback leaves the page cache alone, and says so everywhere", async () => {
+    let purges = 0
+    const fetcher = cachingSite({ ignoreRules: true })
+    const r = await go(fetcher)
+    if (!r.ok) throw new Error(r.message)
+    const a = await applyProposal(r.proposal.id, r.proposal.hash, T3(), { ...ctx(fetcher), purgePageCache: async () => (purges++, null) })
+    const says = "A few shared copies may remain"
+    expect(a).toMatchObject({ rolledBack: true, message: expect.stringContaining(says) })
+    expect(ledgerState("T-3")?.comments.at(-1)?.text).toContain(says)
+    expect(pages[0]).toContain(says)
+    expect(purges).toBe(0)
+  })
+  test("refuses a site whose pages can't be shared, or needn't be", async () => {
+    expect(await go(cachingSite({ vary: "accept, Cookie" }))).toMatchObject({ ok: false, reason: "invalid_fix", message: expect.stringContaining("cookie") })
+    expect(await go(cachingSite({ webp: true }))).toMatchObject({ ok: false, reason: "invalid_fix", message: expect.stringContaining("WebP") })
+    expect(await go(cachingSite({ bypassAll: true }))).toMatchObject({ ok: false, reason: "invalid_fix" })
+    const shared: Fetcher = async () => new Response("", { headers: { "fastcgi-cache": "HIT" } })
+    expect(await go(shared)).toMatchObject({ ok: false, reason: "already_in_effect" })
+    rmSync(join(siteDir, "server", "fastcgi-cache.conf"))
+    expect(await go(cachingSite())).toMatchObject({ ok: false, reason: "invalid_fix", message: expect.stringContaining("page cache is off") })
+  })
+})
+
+test("sample pages cover each section first, and skip files, feeds and other sites", () => {
+  const html = ["/blog/a/", "/blog/b/", "https://example.com/about/", "/shop/#x", "/shop/?p=1", "/wp-login.php", "/feed/", "/a.pdf", "https://other.com/x/", "mailto:a@example.com", "/"].map((h) => `<a href="${h}">`).join("")
+  expect(samplePages("example.com", html)).toEqual(["/blog/a/", "/about/", "/shop/", "/blog/b/"])
+  expect(samplePages("example.com", html, 2)).toEqual(["/blog/a/", "/about/"])
 })
