@@ -62,6 +62,7 @@ describe("wording", () => {
   })
   test("says what a fix does", () => {
     expect(fixInWords(items.find((f) => f.id === "T-4")!)).toEqual({ text: "Requests to this address are refused (403) before WordPress runs:", items: ["= /xmlrpc.php"] })
+    expect(fixInWords({ ...items.find((f) => f.id === "T-4")!, fix: { template: "share-page-cache", params: {} } })?.text).toContain("same saved copy")
     expect(fixInWords(items.find((f) => f.id === "T-1")!)).toBeNull()
   })
 })

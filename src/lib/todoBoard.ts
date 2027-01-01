@@ -109,6 +109,8 @@ export function fixInWords(f: Todo): { text: string; items: string[] } | null {
       return { text: "Visitors whose browser name (user agent) contains this are refused:", items: [String(p.pattern ?? "")] }
     case "cloudflare-real-ip":
       return { text: "The logs show each visitor's real address instead of Cloudflare's. Nothing is blocked.", items: [] }
+    case "share-page-cache":
+      return { text: "Everyone gets the same saved copy of a page, so fewer visitors wait for WordPress to build it. Nothing is blocked.", items: [] }
     default:
       return { text: `Applies the ${f.fix.template} rule.`, items: [] }
   }
