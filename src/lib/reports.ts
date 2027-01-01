@@ -9,7 +9,7 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { isOpen, type Todo } from "./todos.ts"
+import { isNote, isOpen, type Todo } from "./todos.ts"
 import type { Incident } from "./sentinelState.ts"
 
 // The two lines every report opens with since 2026-11-13: what went wrong, and
@@ -152,12 +152,12 @@ export function scanReports(workspace: string, incidents: Incident[]): ReportRow
   return out
 }
 
-// ---- a site's open count, for site details ---------------------------------------------
+// ---- a site's open count, for site details: what the Reports tab lists for you, not Sentinel's notes ----
 
 export function openCountsBySite(items: Map<string, Todo>, now: Date): Map<string, number> {
   const counts = new Map<string, number>()
   for (const f of items.values()) {
-    if (!f.scope.startsWith("site:") || !isOpen(f, now)) continue
+    if (!f.scope.startsWith("site:") || !isOpen(f, now) || isNote(f)) continue
     const site = f.scope.slice(5)
     counts.set(site, (counts.get(site) ?? 0) + 1)
   }

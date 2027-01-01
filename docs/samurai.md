@@ -40,14 +40,14 @@ Setup shows every step first, and runs only when you confirm:
 
 ## Applying a fix
 
-In the Reports tab's to-do list, an nginx to-do with a fix shows **`f` apply fix**. Press it:
+On the Reports tab, a site's jobs that Samurai has a template for are under **Samurai can fix these**. Open one and choose **Review the fix, then apply it** (or press `f`):
 
 1. **Samurai proposes.** It refreshes its copy of the site's config, renders the rule from the fix's template, and shows you exactly what it would add to `server/samurai.conf`, and the checks it will make from outside afterwards. Nothing has changed yet. If every request the fix is meant to stop is already stopped, it says so and proposes nothing.
 2. **`y` applies exactly that proposal.** The gate runs `nginx -t` before reloading, and puts the previous file back if the test fails.
 3. **Samurai checks the site from outside**: each blocked path answers with the status the rule sets, and the home page answers as it did before. A check that fails is tried once more a few seconds later. If it still fails, Samurai puts the previous file back by itself and pages you through Beacon.
 4. **The to-do is marked done**, with the proposal and the checks recorded on it.
 
-**`u` on a fixed to-do rolls it back.** The rule comes out through the gate the same way, Samurai checks the home page still answers, and the to-do opens again.
+**`u` on a fixed to-do rolls it back** (it's under "Done and won't fix" on the tab's first screen). The rule comes out through the gate the same way, Samurai checks the home page still answers, and the to-do opens again.
 
 From a terminal:
 

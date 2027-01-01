@@ -97,7 +97,7 @@
   morning digest covers what monitoring can't see, like a crawler that stopped
   arriving or a cache that stopped hitting. Bring your own agent for diagnosis,
   or use it without one. → [docs/sentinel.md](docs/sentinel.md)
-- **Reports** (`7`) — every report Sentinel has written, newest first, each opening with two plain lines: the problem and the fix. Its recommendations become a to-do list you work with one key each (done, won't fix, snooze, comment), and Sentinel reads your decisions before its next diagnosis. → [docs/sentinel.md](docs/sentinel.md#what-the-reports-tell-you-to-do)
+- **Reports** (`7`) — what Sentinel found, as work you can get through: pick a site, see its jobs grouped into urgent, what Samurai can fix, your call and by hand, then open one to read what's wrong and act on it. Every report is there too, each opening with two plain lines: the problem and the fix. Sentinel's own notes stay out of your way, and Sentinel reads your decisions before its next diagnosis. → [docs/sentinel.md](docs/sentinel.md#what-the-reports-tell-you-to-do)
 - **Samurai** (`f` on an nginx to-do, `F` on a site) — applies the nginx fixes Sentinel's reports recommend: you review the exact rule, it goes in through a small root-owned gate that may only write the site's own rules file and tests every change with `nginx -t`, and Samurai checks the site from outside, rolling back by itself if a check fails. `u` rolls a fix back. Guided setup installs the gate per site through your sudo connection. → [docs/samurai.md](docs/samurai.md)
 - **Non-interactive CLI subcommands for external tooling** — `spinuptui ssh <domain>`
   resolves a domain to a live SSH target with a live connectivity probe;
@@ -393,7 +393,7 @@ These can be set in `config.json` or via an environment variable:
 | `S` | Connect sudo on a server for privileged writes — optionally remembered in the macOS Keychain (Servers tab) |
 | `K` | Grant / revoke an SSH key on a site, or every site on the server (Servers / Search; needs sudo connected) |
 | `F` | Samurai: set the site up for nginx rules, or re-check its setup (Servers / Search; needs sudo connected for the first run) |
-| `f` / `u` | On an nginx to-do with a fix: review and apply it with Samurai (setting its site up first if needed) · roll back a fix Samurai applied (Reports tab, To-dos) |
+| `f` / `u` | On an nginx to-do with a fix: review and apply it with Samurai (setting its site up first if needed) · roll back a fix Samurai applied (Reports tab, on a job) |
 | `w` | Open the selected server/site in the SpinupWP web app |
 | `/` | Jump to global search |
 | `A` | Accounts — switch, add, rename, or remove SpinupWP accounts (from anywhere) |
@@ -403,11 +403,11 @@ These can be set in `config.json` or via an environment variable:
 | `l` | Beacon's listener: install it so the pager answers `/jobs`, see whether it's running, or remove it (Modules tab, Beacon) |
 | `f` | Your SpinupTUI folder: where jobs and reports live, and sharing it across machines (Modules tab, Scheduler) |
 | `h` | Station heartbeat: set up the Uptime Kuma push monitor, see the last ping, test or remove it (Modules tab, Scheduler) |
-| `Tab` / `⏎` | Reports tab: switch between reports and to-dos · read a report, or jump to a to-do's newest report |
-| `a` | Talk the selected to-do over with Claude: a session named `Samurai (T-n): …` that you open in the Claude app (Reports tab, To-dos) |
-| `p` | Choose whether those Claude sessions ask before every step, or investigate on their own and ask only before a change (Reports tab, To-dos) |
-| `d` / `w` / `s` / `c` / `r` | Mark the selected to-do done, won't fix (with the reason Sentinel reads), snoozed to a date, add a comment, or reopen it (Reports tab, To-dos) |
-| `r` | Refresh data from the API (on the Reports tab: reload the reports, or reopen a to-do) |
+| `⏎` / `esc` / `/` | Reports tab: open a place, a job or a report, or do the selected action · go back one step · find a site by name |
+| `a` | Talk the selected to-do over with Claude: a session named `Samurai (T-n): …` that you open in the Claude app (Reports tab, on a job) |
+| `p` | Choose whether those Claude sessions ask before every step, or investigate on their own and ask only before a change (Reports tab, on a job) |
+| `d` / `w` / `s` / `c` / `r` | Mark the selected to-do done, won't fix (with the reason Sentinel reads), snoozed to a date, add a comment, or reopen it (Reports tab, on a job) |
+| `r` | Refresh data from the API (on the Reports tab: reload the reports, or reopen a closed job) |
 | `i` | Explain the current screen (what each pane and key does) |
 | `?` | Toggle the help overlay |
 | `q` / `Ctrl+C` | Quit |
