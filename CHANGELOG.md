@@ -12,8 +12,11 @@ version; such changes are called out here.
 ## [Unreleased]
 
 ### Added
-- **Samurai: a fifth template, `share-page-cache`.** When a plugin sends `Vary: Accept` (Jetpack does, on every page), nginx keeps a separate copy of each cached page for every `Accept` header it sees, so most new clients miss a page that's already cached. This rule makes everyone share one copy, and sends JSON, XML and Markdown requests past the cache. Samurai refuses it when the site's page cache is off or its pages really do differ between visitors, and afterwards checks that two clients with different `Accept` headers get the same cached page. Sentinel can recommend it. See [docs/samurai.md](docs/samurai.md).
-- **`spinuptui todos fix <id> --template <name>` attaches a Samurai fix to a to-do that has none,** for when you or a Claude session work out the cause after Sentinel filed it. It's then proposed, applied and rolled back like any other.
+- **Samurai: a fifth template, `share-page-cache`.** When a plugin sends `Vary: Accept` (Jetpack does, on every page), nginx keeps a separate copy of each cached page for every `Accept` header it sees, so most new clients miss a page that's already cached. This rule makes everyone share one copy, and sends JSON, XML and Markdown requests past the cache. Samurai refuses it when the site's page cache is off or its pages really do differ between visitors (it looks at the home page and a few others, when proposing and again when applying), and afterwards checks that two clients with different `Accept` headers get the same cached page. Rolling it back purges the site's page cache. Sentinel can recommend it. See [docs/samurai.md](docs/samurai.md).
+- **`spinuptui todos fix <id> --template <name>` attaches a Samurai fix to a to-do that has none,** for when you or a Claude session work out the cause after Sentinel filed it. It's then proposed, applied and rolled back like any other. `--replace` swaps a fix the to-do already has.
+
+### Changed
+- **Samurai refuses a proposal it can't vouch for:** one whose to-do has since been given a different fix, or one from a newer SpinupTUI with a check this version can't make.
 
 ## [1.4.0-alpha.5] - 2026-12-02
 

@@ -86,6 +86,7 @@ export interface FixInput {
   text: string
   by: string
   now: Date
+  replace?: boolean // swap a fix the to-do already has
 }
 
 // Attaches one of Samurai's templates to an open to-do, once someone has worked
@@ -94,6 +95,7 @@ export interface FixInput {
 export function planFix(f: Todo, input: FixInput): Planned {
   if (effectiveState(f, input.now) !== "open") return { ok: false, reason: "not_open", message: `${f.id} isn't open.` }
   if (!f.scope.startsWith("site:")) return { ok: false, reason: "not_a_site", message: `${f.id} is about ${f.scope}, not one site; Samurai applies fixes to one site at a time.` }
+  if (f.fix && !input.replace) return { ok: false, reason: "has_fix", message: `${f.id} already has a Samurai fix (${f.fix.template}). Pass --replace to swap it.` }
   const v = validateFix(input.fix)
   if (!v.fix) return { ok: false, reason: "invalid_fix", message: `That isn't a fix Samurai can apply: ${v.why}.` }
   const title = input.title?.replace(/\s+/g, " ").trim().slice(0, 200)

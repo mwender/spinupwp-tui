@@ -49,7 +49,9 @@ In the Reports tab's to-do list, an nginx to-do with a fix shows **`f` apply fix
 
 **`u` on a fixed to-do rolls it back.** The rule comes out through the gate the same way, Samurai checks the home page still answers, and the to-do opens again.
 
-**A to-do without a fix can be given one.** When you (or a Claude session) work out that one of the templates is the answer, `spinuptui todos fix T-23 --template <name> [--params <json>]` attaches it. From there it's proposed, applied and rolled back like any other.
+**Rolling back `share-page-cache` also purges the site's page cache,** because the shared copies would otherwise stay in it for up to a month. That needs a Read/Write API token; without one, Samurai tells you to purge it in SpinupWP.
+
+**A to-do without a fix can be given one.** When you (or a Claude session) work out that one of the templates is the answer, `spinuptui todos fix T-23 --template <name> [--params <json>]` attaches it. From there it's proposed, applied and rolled back like any other. If the to-do already has a fix, pass `--replace` to swap it; a proposal made for the old fix can no longer be applied.
 
 From a terminal:
 
@@ -78,13 +80,13 @@ Samurai only ever writes one of these, and checks the parameters itself before r
 | `cloudflare-real-ip` | `set_real_ip_from` for Cloudflare's published ranges (fetched and dated when proposed) and `real_ip_header CF-Connecting-IP` | The home page as before; the access log then shows visitors' own addresses |
 | `share-page-cache` | `fastcgi_ignore_headers Vary`, and a page-cache bypass for JSON, XML and Markdown requests | Two requests with different `Accept` headers share one cached home page; a Markdown request skips the cache; the home page as before |
 
-`share-page-cache` is for a site whose plugins send `Vary: Accept` (Jetpack does, on every page). nginx then keeps a separate copy of each page for every `Accept` header it sees, so a page that's already cached is rendered again for the next kind of client. The rule makes nginx ignore `Vary` for the page cache, and sends requests for JSON, XML or Markdown past the cache so none of those can be stored as the page. Nothing needs purging.
+`share-page-cache` is for a site whose plugins send `Vary: Accept` (Jetpack does, on every page). nginx then keeps a separate copy of each page for every `Accept` header it sees, so a page that's already cached is rendered again for the next kind of client. The rule makes nginx ignore `Vary` for the page cache, and sends requests for JSON, XML or Markdown past the cache so none of those can be stored as the page. Nothing needs purging when it goes on.
 
 **What Samurai refuses:**
 
 - **Paths that would break the site.** It refuses any path rule that would also catch something a WordPress site needs: `/`, `/index.php`, `/wp-login.php`, `/wp-admin/`, `/wp-json/`, uploads, themes and plugins, `/wp-cron.php`, feeds, sitemaps, `robots.txt`, `xmlrpc.php`, ACME challenges, or ordinary pages.
 - **User-agent rules that would block someone who should get in.** It refuses any rule that would also block Googlebot, Bingbot, Applebot and other search engines, social previews, Uptime Kuma, or an ordinary browser.
-- **Sharing pages that really differ.** It refuses `share-page-cache` when the site's page cache is off, when its home page also varies by anything else (cookies, language, user agent), or when it gives WebP or AVIF browsers different images.
+- **Sharing pages that really differ.** It refuses `share-page-cache` when the site's page cache is off, when its home page or one of up to five pages linked from it also varies by anything else (cookies, language, user agent), or when one of them gives WebP or AVIF browsers different images. It looks again just before applying. It's a sample: if only some pages differ by visitor, check those yourself first.
 - **nginx syntax.** Parameters can't carry braces, quotes, semicolons or newlines, and patterns are limited to a safe subset.
 - **Plain prefixes are made strict.** A plain prefix is written as `^~`, so a PHP file under it can't slip past to SpinupWP's PHP handler.
 

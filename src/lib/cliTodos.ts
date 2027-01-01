@@ -20,9 +20,10 @@ export const USAGE = `Usage:
   spinuptui todos comment <id> <text>
   spinuptui todos reopen <id> [comment]
   spinuptui todos fix <id> --template <name> [--params <json>] [--title <text>]
-                           [comment] [--json]
+                           [--replace] [comment] [--json]
                            attach one of Samurai's rules to a to-do, so it can
-                           be reviewed and applied; changes nothing on the server
+                           be reviewed and applied; changes nothing on the server.
+                           --replace swaps a fix it already has
   spinuptui todos session <id> [--json]
                            talk it through with Claude: starts a session you
                            can open in the Claude app, or shows the running one
@@ -144,7 +145,7 @@ async function attachFix(rawId: string | undefined, text: string, flags: Map<str
   } catch {
     return fail(json, "usage", "--params must be JSON.")
   }
-  const r = setFix(rawId, { fix: { template, params }, title: flags.get("--title"), text, by: signedBy(as), now })
+  const r = setFix(rawId, { fix: { template, params }, title: flags.get("--title"), text, by: signedBy(as), now, replace: flags.has("--replace") })
   if (!r.ok) return fail(json, r.reason, r.message)
   const id = r.event.id
   await commit(`todos: ${id} fix`)

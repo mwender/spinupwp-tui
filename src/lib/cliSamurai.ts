@@ -9,6 +9,7 @@ import { resolveSiteByDomain } from "./cliSsh.ts"
 import { getSudoPassword } from "./keychain.ts"
 import { applySetup, keyPath, planSetup, type SetupContext, type SetupPlan } from "./samurai/setup.ts"
 import { applyProposal, listProposals, loadProposal, propose, rollbackProposal, type ApplyOutcome, type Proposal } from "./samurai/fix.ts"
+import { purgePageCache } from "./samurai/pageCache.ts"
 import type { GateTarget } from "./samurai/remote.ts"
 import { readLedger } from "./todos.ts"
 import { operator } from "./todoActions.ts"
@@ -125,12 +126,16 @@ async function setup(domain: string | undefined, p: Parsed, json: boolean): Prom
 
 const progress = (line: string) => process.stderr.write(`→ ${line}\n`)
 
-async function targetFor(domain: string, json: boolean): Promise<GateTarget | number> {
+async function targetFor(domain: string, json: boolean): Promise<{ target: GateTarget; purgePageCache: () => Promise<string | null> } | number> {
   const cfg = loadConfig()
-  const r = await resolveSiteByDomain(domain, new SpinupWPClient(cfg), cfg, { server: null })
+  const client = new SpinupWPClient(cfg)
+  const r = await resolveSiteByDomain(domain, client, cfg, { server: null })
   if (!r.ok) return fail(json, r.result.reason, r.result.message, r.result.remedy)
   if (!r.server.ip_address) return fail(json, "no_ip", `${r.server.name} has no IP address in SpinupWP.`)
-  return { ip: r.server.ip_address, port: r.server.ssh_port ?? null, keyPath: keyPath(r.site.domain) }
+  return {
+    target: { ip: r.server.ip_address, port: r.server.ssh_port ?? null, keyPath: keyPath(r.site.domain) },
+    purgePageCache: () => purgePageCache(client, r.site.id),
+  }
 }
 
 const page = async (text: string) => {
@@ -154,9 +159,9 @@ async function proposeCmd(id: string | undefined, json: boolean): Promise<number
   const todo = readLedger().items.get(id.toUpperCase())
   if (!todo) return fail(json, "unknown_todo", `No to-do "${id}".`)
   if (!todo.scope.startsWith("site:")) return fail(json, "not_a_site", `${todo.id} isn't about one site.`)
-  const target = await targetFor(todo.scope.slice(5), json)
-  if (typeof target === "number") return target
-  const r = await propose({ todo, target, by: operator() }, progress)
+  const via = await targetFor(todo.scope.slice(5), json)
+  if (typeof via === "number") return via
+  const r = await propose({ todo, target: via.target, by: operator() }, progress)
   if (!r.ok) return fail(json, r.reason, r.message, r.remedy)
   if (json) console.log(JSON.stringify({ ok: true, proposal: r.proposal, alreadyInEffect: r.alreadyInEffect }))
   else printProposal(r.proposal, r.alreadyInEffect)
@@ -171,6 +176,7 @@ function printOutcome(r: ApplyOutcome, json: boolean, done: string): number {
   for (const v of r.verification ?? []) console.log(`  ${v.ok ? "✓" : "✗"} ${v.label} (got ${v.got})`)
   if (!r.ok) return fail(false, r.reason, r.message, r.remedy)
   console.log(done)
+  if (r.note) console.log(r.note)
   return 0
 }
 
@@ -179,10 +185,10 @@ async function applyCmd(id: string | undefined, p: Parsed, json: boolean): Promi
   if (!id || !hash) return fail(json, "usage", `Pass the proposal and its hash, as \`samurai propose\` prints them.\n\n${USAGE}`)
   const proposal = loadProposal(id)
   if (!proposal) return fail(json, "unknown_proposal", `No proposal ${id}.`)
-  const target = await targetFor(proposal.domain, json)
-  if (typeof target === "number") return target
+  const via = await targetFor(proposal.domain, json)
+  if (typeof via === "number") return via
   const todo = readLedger().items.get(proposal.todoId)
-  const r = await applyProposal(id, hash, todo, { target, by: operator(), page }, progress)
+  const r = await applyProposal(id, hash, todo, { ...via, by: operator(), page }, progress)
   return printOutcome(r, json, `Applied. ${proposal.todoId} is done; roll it back with: spinuptui samurai rollback ${id}`)
 }
 
@@ -190,9 +196,9 @@ async function rollbackCmd(id: string | undefined, json: boolean): Promise<numbe
   if (!id) return fail(json, "usage", USAGE)
   const proposal = loadProposal(id)
   if (!proposal) return fail(json, "unknown_proposal", `No proposal ${id}.`)
-  const target = await targetFor(proposal.domain, json)
-  if (typeof target === "number") return target
-  const r = await rollbackProposal(id, { target, by: operator() }, progress)
+  const via = await targetFor(proposal.domain, json)
+  if (typeof via === "number") return via
+  const r = await rollbackProposal(id, { ...via, by: operator() }, progress)
   return printOutcome(r, json, `Rolled back. ${proposal.todoId} is open again.`)
 }
 

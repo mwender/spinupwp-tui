@@ -12,6 +12,11 @@ describe("attaching a fix to a to-do", () => {
     if (!r.ok) throw new Error(r.message)
     expect(fold([created, r.event]).get("T-1")).toMatchObject({ kind: "nginx", state: "open", title: "Share one cached page", fix: input.fix, comments: [{ by: "claude@test", text: "Jetpack sends Vary: accept" }] })
   })
+  test("replaces a fix only when told to", () => {
+    const f = { ...fold([created]).get("T-1")!, fix: { template: "deny-paths", params: { paths: ["= /x"] } } }
+    expect(planFix(f, input)).toMatchObject({ ok: false, reason: "has_fix" })
+    expect(planFix(f, { ...input, replace: true }).ok).toBe(true)
+  })
   test("refuses an unknown template, a closed to-do, and one that isn't about a site", () => {
     const f = fold([created]).get("T-1")!
     expect(planFix(f, { ...input, fix: { template: "anything", params: {} } })).toMatchObject({ ok: false, reason: "invalid_fix" })

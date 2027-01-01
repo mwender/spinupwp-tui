@@ -24,6 +24,7 @@ import { operator } from "../../lib/todoActions.ts"
 import { readLedger, type Todo } from "../../lib/todos.ts"
 import { applyProposal, latestProposalFor, propose, rollbackProposal, type CheckResult, type Proposal } from "../../lib/samurai/fix.ts"
 import { keyPath, SAMURAI_FILE } from "../../lib/samurai/setup.ts"
+import { purgePageCache } from "../../lib/samurai/pageCache.ts"
 import { render } from "../../lib/samurai/templates.ts"
 import type { GateTarget } from "../../lib/samurai/remote.ts"
 import { reportSource } from "../reportSource.ts"
@@ -37,7 +38,7 @@ type Phase =
 const WIDTH = 80
 
 export function SamuraiFix() {
-  const { samuraiFix, setSamuraiFix, sites, servers } = useStore()
+  const { samuraiFix, setSamuraiFix, sites, servers, client } = useStore()
   const todo = samuraiFix?.todo ?? null
   const mode = samuraiFix?.mode ?? "apply"
   const domain = todo?.scope.startsWith("site:") ? todo.scope.slice(5) : ""
@@ -48,6 +49,8 @@ export function SamuraiFix() {
   const busy = phase.at === "working"
 
   const target = (): GateTarget | null => (server?.ip_address ? { ip: server.ip_address, port: server.ssh_port ?? null, keyPath: keyPath(domain) } : null)
+
+  const purge = site ? { purgePageCache: () => purgePageCache(client, site.id) } : {}
 
   // Runs a step with progress lines, into the "working" phase.
   const withLines = async <T,>(fn: (add: (l: string) => void) => Promise<T>): Promise<{ r: T; lines: string[] }> => {
@@ -114,7 +117,7 @@ export function SamuraiFix() {
       if (!t) return
       const page = async (text: string) => void (await beaconSend(beaconFromConfig(loadConfig()), text))
       const fresh = readLedger().items.get(p.todoId)
-      const { r, lines } = await withLines((add) => applyProposal(p.id, p.hash, fresh, { target: t, by: operator(), page }, add))
+      const { r, lines } = await withLines((add) => applyProposal(p.id, p.hash, fresh, { target: t, by: operator(), page, ...purge }, add))
       if (!live.current) return
       if (r.ok) setPhase({ at: "result", ok: true, title: " Applied ", message: `${p.todoId} is fixed and marked done. Every check from outside passed. Press u on it to roll it back.`, verification: r.verification, lines })
       else setPhase({ at: "result", ok: false, title: r.reason === "verify_failed" ? " Rolled back " : " Not applied ", message: r.message, remedy: r.remedy, verification: r.verification ?? [], lines })
@@ -136,9 +139,9 @@ export function SamuraiFix() {
       }
       const t = target()
       if (!t) return
-      const { r, lines } = await withLines((add) => rollbackProposal(p.id, { target: t, by: operator() }, add))
+      const { r, lines } = await withLines((add) => rollbackProposal(p.id, { target: t, by: operator(), ...purge }, add))
       if (!live.current) return
-      if (r.ok) setPhase({ at: "result", ok: true, title: " Rolled back ", message: `${p.todoId}'s rule is out and the to-do is open again.`, verification: r.verification, lines })
+      if (r.ok) setPhase({ at: "result", ok: true, title: " Rolled back ", message: `${p.todoId}'s rule is out and the to-do is open again.${r.note ? ` ${r.note}` : ""}`, verification: r.verification, lines })
       else setPhase({ at: "result", ok: false, title: " Not rolled back ", message: r.message, remedy: r.remedy, verification: r.verification ?? [], lines })
     })()
   }

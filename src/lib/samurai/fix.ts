@@ -25,7 +25,7 @@ import { effectiveState, withLedger, type Todo, type TodoEvent } from "../todos.
 import { checkGate } from "./gate.ts"
 import { gateCall, gateError, text, type GateTarget } from "./remote.ts"
 import { deployCommitted, mirrorDir, SAMURAI_FILE, SAMURAI_HEADER, setUpHere, syncMirror } from "./setup.ts"
-import { BROWSER_UA, fetchCloudflareRanges, PAGE_CACHE_FILE, render, unsharedVary, type Check, type Rendered } from "./templates.ts"
+import { BROWSER_UA, CHECK_KINDS, fetchCloudflareRanges, PAGE_CACHE_FILE, render, unsharedVary, type Check, type Rendered } from "./templates.ts"
 import { spawn } from "../spawn.ts"
 
 export type ProposalStatus = "proposed" | "applied" | "failed" | "rolled-back"
@@ -215,19 +215,68 @@ async function checkCache(domain: string, c: Check, fetcher?: Fetcher): Promise<
   return { ...base, expected: "BYPASS", got: seen?.cache ?? "no answer", ok: seen?.cache === "BYPASS" }
 }
 
-// Why a site's pages can't share one cached copy, or null when they can.
+// Pages to look at besides the home page: one from each section it links to
+// first, then more from the same sections. Files, feeds, WordPress's own URLs
+// and query strings are left out.
+export function samplePages(domain: string, html: string, max = 5): string[] {
+  const paths = new Set<string>()
+  for (const [, href] of html.matchAll(/<a\s[^>]*?\bhref=["']([^"']+)["']/gi)) {
+    let u: URL
+    try {
+      u = new URL(href!, `https://${domain}/`)
+    } catch {
+      continue
+    }
+    if (u.protocol !== "https:" || u.host !== domain || u.search || u.pathname === "/") continue
+    if (/^\/wp-|\/feed\/?$|\.[a-z0-9]{2,5}$/i.test(u.pathname)) continue
+    paths.add(u.pathname)
+  }
+  const sections = new Set<string>()
+  const first: string[] = []
+  const rest: string[] = []
+  for (const p of paths) {
+    const section = p.split("/")[1]!
+    ;(sections.has(section) ? rest : first).push(p)
+    sections.add(section)
+  }
+  return [...first, ...rest].slice(0, max)
+}
+
+const IMAGES = "image/avif,image/webp"
+const modernImages = (p: PageSeen | null) => (p?.body.match(/\.(webp|avif)\b/gi) ?? []).length
+
+// Why this page's visitors can't share one cached copy, or null when they can.
+async function pageDiffers(domain: string, path: string, plain: PageSeen, fetcher?: Fetcher): Promise<string | null> {
+  const where = path === "/" ? "its home page" : path
+  const other = unsharedVary(plain.vary)
+  if (other.length) return `${domain} says ${where} also differs by ${other.join(", ")}, so visitors can't share one copy.`
+  const images = await seePage(domain, path, `text/html,${IMAGES}`, fetcher)
+  if (modernImages(plain) === modernImages(images)) return null
+  // A page can show different images on every render. Two fresh renders that
+  // differ as well are taken to mean the site picks images by browser.
+  const again = [await seePage(domain, path, newAccept(), fetcher), await seePage(domain, path, `${newAccept()}, ${IMAGES}`, fetcher)] as const
+  if (again[0] && again[1] && modernImages(again[0]) === modernImages(again[1])) return null
+  return `${domain} seems to put different images in ${where} for browsers that accept WebP or AVIF, so visitors can't share one copy.`
+}
+
+// Why a site's pages can't share one cached copy, or null when they can. The
+// rule covers every page, so this looks at a few besides the home page. Those
+// that don't answer 200 from the page cache aren't affected by it.
 async function cantShare(domain: string, fetcher?: Fetcher): Promise<string | null> {
   const settings = readMirrorFile(domain, PAGE_CACHE_FILE)
   if (!/^\s*set \$skip_cache /m.test(settings)) return `${domain}'s page cache is off in SpinupWP, so there's nothing to share.`
-  const plain = await seePage(domain, "/", "text/html", fetcher)
-  const images = await seePage(domain, "/", "text/html,image/avif,image/webp", fetcher)
-  if (!plain || !images || plain.status !== 200 || images.status !== 200) return `${domain}'s home page didn't answer 200, so the page cache can't be checked.`
-  if (!plain.cache || plain.cache === "BYPASS") return `${domain}'s home page isn't served from the page cache.`
-  const other = unsharedVary(plain.vary)
-  if (other.length) return `${domain} says its pages also differ by ${other.join(", ")}, so visitors can't share one copy.`
-  const modern = (s: string) => (s.match(/\.(webp|avif)\b/gi) ?? []).length
-  if (modern(plain.body) !== modern(images.body)) return `${domain} puts different images in a page for browsers that accept WebP or AVIF, so visitors can't share one copy.`
-  return null
+  const home = await seePage(domain, "/", "text/html", fetcher)
+  if (home?.status !== 200) return `${domain}'s home page didn't answer 200, so the page cache can't be checked.`
+  if (!home.cache || home.cache === "BYPASS") return `${domain}'s home page isn't served from the page cache.`
+  const why = await pageDiffers(domain, "/", home, fetcher)
+  if (why) return why
+  const others = await Promise.all(
+    samplePages(domain, home.body).map(async (path) => {
+      const seen = await seePage(domain, path, "text/html", fetcher)
+      return seen?.status === 200 && seen.cache && seen.cache !== "BYPASS" ? pageDiffers(domain, path, seen, fetcher) : null
+    }),
+  )
+  return others.find((w) => w) ?? null
 }
 
 // ---- propose ----------------------------------------------------------------------------
@@ -336,7 +385,20 @@ export interface ApplyContext {
   dir?: string
   ledgerPath?: string
   page?: (text: string) => Promise<void> // Beacon, when a fix had to be rolled back
+  purgePageCache?: () => Promise<string | null> // through SpinupWP; what went wrong, or null
   sleep?: (ms: number) => Promise<void> // tests skip the settle pauses
+}
+
+// Taking share-page-cache out leaves its shared copies in the page cache, where
+// JSON and Markdown requests would be answered with them for up to a month. So
+// the rollback purges the cache, or says that someone has to. Returns a
+// sentence for the to-do and the operator, or "" for the other templates.
+async function purgeSharedCopies(p: Proposal, ctx: ApplyContext, onStage: (line: string) => void): Promise<string> {
+  if (p.template !== "share-page-cache") return ""
+  onStage(`Purging ${p.domain}'s page cache`)
+  const why = ctx.purgePageCache ? await ctx.purgePageCache().catch((e: Error) => e.message) : "SpinupTUI couldn't reach SpinupWP"
+  if (why === null) return " Its page cache was purged."
+  return ` Its page cache still holds the shared copies (${why.replace(/\.$/, "")}): purge ${p.domain}'s page cache in SpinupWP.`
 }
 
 async function git(dir: string, ...args: string[]): Promise<{ code: number; out: string }> {
@@ -394,7 +456,7 @@ async function runChecks(p: Proposal, before: Map<string, number | "refused">, f
 }
 
 export type ApplyOutcome =
-  | { ok: true; proposal: Proposal; verification: CheckResult[] }
+  | { ok: true; proposal: Proposal; verification: CheckResult[]; note?: string }
   | (Failure & { proposal?: Proposal; verification?: CheckResult[]; rolledBack?: boolean })
 
 export async function applyProposal(id: string, hash: string, todo: Todo | undefined, ctx: ApplyContext, onStage: (line: string) => void = () => {}): Promise<ApplyOutcome> {
@@ -404,6 +466,12 @@ export async function applyProposal(id: string, hash: string, todo: Todo | undef
   if (p.hash !== hash) return { ok: false, reason: "hash_mismatch", message: `Proposal ${id} isn't the one you reviewed (its hash is ${p.hash}).` }
   if (p.status !== "proposed") return { ok: false, reason: "not_proposed", message: `Proposal ${id} is already ${p.status}.` }
   if (!todo || effectiveState(todo, now()) !== "open") return { ok: false, reason: "not_open", message: `${p.todoId} isn't open any more.` }
+  if (todo.fix?.template !== p.template || !Bun.deepEquals(todo.fix.params, p.params)) {
+    return { ok: false, reason: "stale", message: `${p.todoId}'s fix changed since this proposal was made.`, remedy: `Propose ${p.todoId} again.` }
+  }
+  // A check this version can't make would otherwise count as an ordinary one.
+  const unknown = p.rendered.checks.find((c) => !CHECK_KINDS.includes(c.expect))
+  if (unknown) return { ok: false, reason: "unknown_check", message: `This version of SpinupTUI can't check "${unknown.label}", so it won't apply ${id}.`, remedy: "Update SpinupTUI, or apply it on the machine that proposed it." }
 
   onStage("Checking the gate")
   const gate = await checkRemoteGate(ctx.target)
@@ -413,6 +481,11 @@ export async function applyProposal(id: string, hash: string, todo: Todo | undef
   if (!m.ok) return { ok: false, reason: "mirror_failed", message: m.message }
   if (readMirrorFile(p.domain) !== p.previous) {
     return { ok: false, reason: "stale", message: `${SAMURAI_FILE} on ${p.domain} changed since this proposal was made.`, remedy: `Propose ${p.todoId} again.` }
+  }
+  if (p.template === "share-page-cache") {
+    onStage("Checking the page cache")
+    const why = await cantShare(p.domain, ctx.fetcher)
+    if (why) return { ok: false, reason: "invalid_fix", message: `Samurai won't apply ${p.todoId}'s fix: ${why}` }
   }
 
   onStage(`Checking ${p.domain} from outside, before`)
@@ -435,13 +508,15 @@ export async function applyProposal(id: string, hash: string, todo: Todo | undef
   if (bad.length) {
     onStage("A check failed: rolling back")
     const back = await writeAndDeploy(p.domain, ctx.target, p.previous, `Samurai: roll back ${p.todoId}, a check failed (proposal ${p.id})`)
+    if (back.ok && p.template === "share-page-cache") await (ctx.sleep ?? Bun.sleep)(SETTLE_MS.first)
+    const purged = back.ok ? await purgeSharedCopies(p, ctx, onStage) : ""
     const why = bad.map((b) => `${b.label}: expected ${b.expected}, got ${b.got}`).join("; ")
     const failed: Proposal = { ...p, status: "failed", commit: w.commit, verification, error: `verification failed: ${why}${back.ok ? "" : `; the rollback failed too: ${back.message}`}` }
     saveProposal(failed, ctx.dir)
-    appendEvent(p.todoId, { event: "comment", text: `Samurai applied ${p.template} (proposal ${p.id}), but a check from outside failed (${why}), so it rolled it back${back.ok ? "" : ` — and the rollback failed: ${back.message}`}.` } as never, ctx.by, now(), ctx.ledgerPath)
+    appendEvent(p.todoId, { event: "comment", text: `Samurai applied ${p.template} (proposal ${p.id}), but a check from outside failed (${why}), so it rolled it back${back.ok ? "" : ` — and the rollback failed: ${back.message}`}.${purged}` } as never, ctx.by, now(), ctx.ledgerPath)
     await recordBoth(`samurai: ${p.todoId} rolled back (${p.id})`, `todos: ${p.todoId} samurai rolled back`, ctx)
-    await ctx.page?.(`Samurai rolled back ${p.todoId} on ${p.domain}: ${why}.${back.ok ? "" : ` The rollback failed: ${back.message}`}`).catch(() => {})
-    return { ok: false, reason: back.ok ? "verify_failed" : "rollback_failed", message: back.ok ? `A check failed, so Samurai rolled the change back: ${why}.` : `A check failed and the rollback failed too: ${back.message}. Check ${p.domain} now.`, proposal: failed, verification, rolledBack: back.ok }
+    await ctx.page?.(`Samurai rolled back ${p.todoId} on ${p.domain}: ${why}.${back.ok ? "" : ` The rollback failed: ${back.message}`}${purged}`).catch(() => {})
+    return { ok: false, reason: back.ok ? "verify_failed" : "rollback_failed", message: back.ok ? `A check failed, so Samurai rolled the change back: ${why}.${purged}` : `A check failed and the rollback failed too: ${back.message}. Check ${p.domain} now.`, proposal: failed, verification, rolledBack: back.ok }
   }
 
   const applied: Proposal = { ...p, status: "applied", appliedAt: now().toISOString(), commit: w.commit, verification }
@@ -475,11 +550,12 @@ export async function rollbackProposal(id: string, ctx: ApplyContext, onStage: (
   if (!w.ok) return { ok: false, reason: "deploy_failed", message: `nginx refused the change, so the rule is still in place: ${w.message}` }
   await (ctx.sleep ?? Bun.sleep)(SETTLE_MS.first)
   const verification = [judge(home, await probe(p.domain, "/", BROWSER_UA, ctx.fetcher), before)]
+  const purged = await purgeSharedCopies(p, ctx, onStage)
   const rolled: Proposal = { ...p, status: "rolled-back", rolledBackAt: now().toISOString() }
   saveProposal(rolled, ctx.dir)
-  appendEvent(p.todoId, { event: "fix-rolled-back", proposal: p.id, text: `Rolled back Samurai's ${p.template} (proposal ${p.id}).` } as never, ctx.by, now(), ctx.ledgerPath)
+  appendEvent(p.todoId, { event: "fix-rolled-back", proposal: p.id, text: `Rolled back Samurai's ${p.template} (proposal ${p.id}).${purged}` } as never, ctx.by, now(), ctx.ledgerPath)
   await recordBoth(`samurai: ${p.todoId} rolled back (${p.id})`, `todos: ${p.todoId} samurai fix rolled back`, ctx)
-  return { ok: true, proposal: rolled, verification }
+  return { ok: true, proposal: rolled, verification, ...(purged ? { note: purged.trim() } : {}) }
 }
 
 export const latestProposalFor = (todoId: string, dir?: string): Proposal | null => listProposals(dir).filter((p) => p.todoId === todoId).at(-1) ?? null

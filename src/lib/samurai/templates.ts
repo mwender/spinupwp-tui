@@ -14,15 +14,17 @@ import type { Fix } from "../todos.ts"
 export const TEMPLATES = ["deny-paths", "gone-paths", "block-user-agent", "cloudflare-real-ip", "share-page-cache"] as const
 export type TemplateName = (typeof TEMPLATES)[number]
 
+// cache-shared: a second request with a different Accept header gets the copy
+// the first one left in the page cache. cache-bypass: a request with this
+// Accept header isn't answered from the page cache.
+export const CHECK_KINDS = ["status", "refused", "same-as-before", "cache-shared", "cache-bypass"] as const
+
 // One request made from outside after the rule is live.
 export interface Check {
   label: string
   path: string
   userAgent?: string
-  // cache-shared: a second request with a different Accept header gets the copy
-  // the first one left in the page cache. cache-bypass: a request with this
-  // Accept header isn't answered from the page cache.
-  expect: "status" | "refused" | "same-as-before" | "cache-shared" | "cache-bypass"
+  expect: (typeof CHECK_KINDS)[number]
   accept?: string
   status?: number
 }
