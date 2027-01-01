@@ -50,7 +50,6 @@ export interface ServerState {
   gate: { version: string | null; hash: string | null } | null
   allowed: string[] | null // null: the site isn't registered
   keys: string[]
-  oldGateSite: boolean // the proof of concept's gate serves this site
   samuraiFile: boolean
 }
 
@@ -79,7 +78,7 @@ export type SetupPlan =
     }
   | { ok: false; reason: SetupFailure; message: string; remedy?: string }
 
-export type SetupFailure = "no_ip" | "no_sudo_user" | "ssh_failed" | "no_site_dir" | "old_gate" | "sudo_failed" | "key_failed" | "gate_failed" | "mirror_failed" | "prove_failed" | "site_down"
+export type SetupFailure = "no_ip" | "no_sudo_user" | "ssh_failed" | "no_site_dir" | "sudo_failed" | "key_failed" | "gate_failed" | "mirror_failed" | "prove_failed" | "site_down"
 
 export function parseServerState(out: string): ServerState {
   const sections: Record<string, string[]> = {}
@@ -99,7 +98,6 @@ export function parseServerState(out: string): ServerState {
     gate: gateHash ? { version: one("GATEVER"), hash: gateHash } : null,
     allowed: one("REGISTERED") === "yes" ? (sections.ALLOWED ?? []).filter((l) => !l.startsWith("#")) : null,
     keys: (sections.KEYS ?? []).filter((l) => l.startsWith("ssh-")),
-    oldGateSite: one("OLDGATE") === "yes",
     samuraiFile: one("SAMURAI") === "yes",
   }
 }
@@ -124,8 +122,6 @@ export function stateScript(domain: string): string {
     `cat ${conf}.allowed 2>/dev/null`,
     "echo ==KEYS",
     `cat ${conf}.pub 2>/dev/null`,
-    "echo ==OLDGATE",
-    `test -f /etc/spinupwp-nginx-deploy/sites/${domain}.allowed && echo yes`,
     "echo ==SAMURAI",
     `test -e ${site}/${SAMURAI_FILE} && echo yes`,
     "true",
@@ -151,14 +147,6 @@ export async function planSetup(ctx: SetupContext): Promise<SetupPlan> {
   if (r.code !== 0) return { ok: false, reason: "ssh_failed", message: `Couldn't read ${ctx.server.name} as ${ctx.sudo.user}: ${lastErrorLine(r.stderr || r.stdout, `ssh exit ${r.code}`)}` }
   const state = parseServerState(r.stdout)
   if (!state.siteDir) return { ok: false, reason: "no_site_dir", message: `${ctx.server.name} has no nginx config for ${ctx.domain} at /etc/nginx/sites-available/${ctx.domain}.` }
-  if (state.oldGateSite) {
-    return {
-      ok: false,
-      reason: "old_gate",
-      message: `${ctx.domain} is on the earlier nginx-deploy tool, which this setup doesn't touch.`,
-      remedy: "Move it with the one-off migration script first; setup then adopts it.",
-    }
-  }
 
   const kp = keyPath(ctx.domain)
   const pub = existsSync(`${kp}.pub`) ? readFileSync(`${kp}.pub`, "utf8").trim() : null

@@ -10,6 +10,7 @@ SpinupWP manages most of a site's nginx config itself and rewrites it on its own
 
 - **The gate is a root-owned script, `/usr/local/sbin/spinuptui-nginx`**, run by a dedicated `spinuptui-nginx` user through sudo, which may run that one command and nothing else.
 - **Each site has its own allowlist** of files the gate may write, owned by root on the server. For Samurai that's `server/samurai.conf`, so SpinupWP's own files are never touched.
+- **nginx files you've added yourself stay yours.** Samurai works alongside them and never edits them. If one of its rules conflicts with yours, `nginx -t` fails and the rule is taken back out.
 - **Each machine has its own deploy key per site**, and the server pins each key to its site, so a key can only act on that one site. A stolen key could rewrite that site's `samurai.conf`, and nothing else.
 - **Every change is tested.** The gate runs `nginx -t` before reloading, and puts the previous files back if the test or the reload fails. It keeps the last 30 versions under `/var/backups/spinuptui/nginx/<site>/`.
 - **SpinupTUI checks the gate before using it.** It installs only the gate it ships, and refuses to push through one whose version or contents differ.

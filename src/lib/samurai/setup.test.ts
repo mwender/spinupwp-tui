@@ -8,11 +8,11 @@ import { parseServerState, registerScript, SAMURAI_FILE, stateScript } from "./s
 
 describe("reading a server's state", () => {
   test("a server with nothing installed", () => {
-    const s = parseServerState("==SITEDIR\nyes\n==REALIP\nyes\n==GATEHASH\n==GATEVER\n==REGISTERED\n==ALLOWED\n==KEYS\n==OLDGATE\n==SAMURAI\n")
-    expect(s).toEqual({ siteDir: true, realip: true, gate: null, allowed: null, keys: [], oldGateSite: false, samuraiFile: false })
+    const s = parseServerState("==SITEDIR\nyes\n==REALIP\nyes\n==GATEHASH\n==GATEVER\n==REGISTERED\n==ALLOWED\n==KEYS\n==SAMURAI\n")
+    expect(s).toEqual({ siteDir: true, realip: true, gate: null, allowed: null, keys: [], samuraiFile: false })
   })
   test("a registered site", () => {
-    const s = parseServerState(`==SITEDIR\nyes\n==REALIP\n==GATEHASH\n${GATE_SHA256}\n==GATEVER\n2.0.0\n==REGISTERED\nyes\n==ALLOWED\n# comment\n${SAMURAI_FILE}\nbefore/zz.conf\n==KEYS\nssh-ed25519 AAAA one\nssh-ed25519 BBBB two\n==OLDGATE\n==SAMURAI\nyes\n`)
+    const s = parseServerState(`==SITEDIR\nyes\n==REALIP\n==GATEHASH\n${GATE_SHA256}\n==GATEVER\n2.0.0\n==REGISTERED\nyes\n==ALLOWED\n# comment\n${SAMURAI_FILE}\nbefore/zz.conf\n==KEYS\nssh-ed25519 AAAA one\nssh-ed25519 BBBB two\n==SAMURAI\nyes\n`)
     expect(s.gate).toEqual({ version: "2.0.0", hash: GATE_SHA256 })
     expect(s.allowed).toEqual([SAMURAI_FILE, "before/zz.conf"])
     expect(s.keys).toHaveLength(2)
