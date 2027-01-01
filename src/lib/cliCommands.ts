@@ -412,6 +412,7 @@ export const COMMANDS: Command[] = [
       { name: "snooze", about: "Hide it until a date", args: [todo], flags: [{ name: "--until", value: "date", about: "YYYY-MM-DD" }, json] },
       { name: "comment", about: "Add a comment", args: [todo], flags: [signAs, json] },
       { name: "reopen", about: "Open it again", args: [todo], flags: [signAs, json] },
+      { name: "fix", about: "Attach one of Samurai's rules", args: [todo], flags: [{ name: "--template", value: "name", values: ["deny-paths", "gone-paths", "block-user-agent", "cloudflare-real-ip", "share-page-cache"] }, { name: "--params", value: "json", about: "the template's parameters" }, { name: "--title", value: "text", about: "reword the to-do" }, signAs, json] },
       { name: "session", about: "Talk it through with Claude", args: [todo], flags: [json] },
       { name: "import", about: "Record the to-dos block left in a report", args: [{ name: "report", values: "file" }], flags: [{ name: "--force", about: "even if it was imported before" }, json] },
     ],

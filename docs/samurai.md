@@ -49,6 +49,8 @@ In the Reports tab's to-do list, an nginx to-do with a fix shows **`f` apply fix
 
 **`u` on a fixed to-do rolls it back.** The rule comes out through the gate the same way, Samurai checks the home page still answers, and the to-do opens again.
 
+**A to-do without a fix can be given one.** When you (or a Claude session) work out that one of the templates is the answer, `spinuptui todos fix T-23 --template <name> [--params <json>]` attaches it. From there it's proposed, applied and rolled back like any other.
+
 From a terminal:
 
 ```sh
@@ -74,11 +76,15 @@ Samurai only ever writes one of these, and checks the parameters itself before r
 | `gone-paths` | The same, returning 410, for an URL space that should go away | Each path answers 410 |
 | `block-user-agent` | A case-insensitive user-agent match returning 403 or 444 | A request with that user agent is refused; a browser still gets the home page |
 | `cloudflare-real-ip` | `set_real_ip_from` for Cloudflare's published ranges (fetched and dated when proposed) and `real_ip_header CF-Connecting-IP` | The home page as before; the access log then shows visitors' own addresses |
+| `share-page-cache` | `fastcgi_ignore_headers Vary`, and a page-cache bypass for JSON, XML and Markdown requests | Two requests with different `Accept` headers share one cached home page; a Markdown request skips the cache; the home page as before |
+
+`share-page-cache` is for a site whose plugins send `Vary: Accept` (Jetpack does, on every page). nginx then keeps a separate copy of each page for every `Accept` header it sees, so a page that's already cached is rendered again for the next kind of client. The rule makes nginx ignore `Vary` for the page cache, and sends requests for JSON, XML or Markdown past the cache so none of those can be stored as the page. Nothing needs purging.
 
 **What Samurai refuses:**
 
 - **Paths that would break the site.** It refuses any path rule that would also catch something a WordPress site needs: `/`, `/index.php`, `/wp-login.php`, `/wp-admin/`, `/wp-json/`, uploads, themes and plugins, `/wp-cron.php`, feeds, sitemaps, `robots.txt`, `xmlrpc.php`, ACME challenges, or ordinary pages.
 - **User-agent rules that would block someone who should get in.** It refuses any rule that would also block Googlebot, Bingbot, Applebot and other search engines, social previews, Uptime Kuma, or an ordinary browser.
+- **Sharing pages that really differ.** It refuses `share-page-cache` when the site's page cache is off, when its home page also varies by anything else (cookies, language, user agent), or when it gives WebP or AVIF browsers different images.
 - **nginx syntax.** Parameters can't carry braces, quotes, semicolons or newlines, and patterns are limited to a safe subset.
 - **Plain prefixes are made strict.** A plain prefix is written as `^~`, so a PHP file under it can't slip past to SpinupWP's PHP handler.
 

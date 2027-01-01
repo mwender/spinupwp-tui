@@ -25,7 +25,7 @@ import { effectiveState, withLedger, type Todo, type TodoEvent } from "../todos.
 import { checkGate } from "./gate.ts"
 import { gateCall, gateError, text, type GateTarget } from "./remote.ts"
 import { deployCommitted, mirrorDir, SAMURAI_FILE, SAMURAI_HEADER, setUpHere, syncMirror } from "./setup.ts"
-import { BROWSER_UA, fetchCloudflareRanges, render, type Check, type Rendered } from "./templates.ts"
+import { BROWSER_UA, fetchCloudflareRanges, PAGE_CACHE_FILE, render, unsharedVary, type Check, type Rendered } from "./templates.ts"
 import { spawn } from "../spawn.ts"
 
 export type ProposalStatus = "proposed" | "applied" | "failed" | "rolled-back"
@@ -177,6 +177,59 @@ export function judge(check: Check, got: number | "refused", before?: number | "
   return { ...base, expected: `as before (${before ?? "nothing"})`, ok }
 }
 
+// ---- the page cache, from outside ---------------------------------------------------
+
+const VERIFY_UA = "SpinupTUI-Samurai/1 (verify)"
+const FROM_CACHE = ["HIT", "STALE", "UPDATING", "REVALIDATED"]
+
+interface PageSeen {
+  status: number
+  cache: string | null // SpinupWP's Fastcgi-Cache header
+  vary: string | null
+  body: string
+}
+
+// One GET with a given Accept header, read to the end: nginx doesn't keep a page
+// whose client left early, and it caches HEAD requests separately.
+async function seePage(domain: string, path: string, accept: string, fetcher: Fetcher = fetch): Promise<PageSeen | null> {
+  try {
+    const r = await fetcher(`https://${domain}${path}`, { redirect: "manual", keepalive: false, headers: { "user-agent": VERIFY_UA, accept, connection: "close" }, signal: AbortSignal.timeout(30_000) })
+    const body = await r.text()
+    return { status: r.status, cache: r.headers.get("fastcgi-cache")?.toUpperCase() ?? null, vary: r.headers.get("vary"), body }
+  } catch {
+    return null
+  }
+}
+
+// An Accept header no client has sent before, so a copy kept for it can't exist.
+const newAccept = () => `text/html;q=0.${100 + Math.floor(Math.random() * 900)}, */*;q=0.${100 + Math.floor(Math.random() * 900)}`
+
+async function checkCache(domain: string, c: Check, fetcher?: Fetcher): Promise<CheckResult> {
+  const base = { label: c.label, path: c.path }
+  if (c.expect === "cache-shared") {
+    await seePage(domain, c.path, newAccept(), fetcher)
+    const second = await seePage(domain, c.path, newAccept(), fetcher)
+    return { ...base, expected: "HIT", got: second?.cache ?? "no answer", ok: !!second && FROM_CACHE.includes(second.cache ?? "") }
+  }
+  const seen = await seePage(domain, c.path, c.accept ?? "", fetcher)
+  return { ...base, expected: "BYPASS", got: seen?.cache ?? "no answer", ok: seen?.cache === "BYPASS" }
+}
+
+// Why a site's pages can't share one cached copy, or null when they can.
+async function cantShare(domain: string, fetcher?: Fetcher): Promise<string | null> {
+  const settings = readMirrorFile(domain, PAGE_CACHE_FILE)
+  if (!/^\s*set \$skip_cache /m.test(settings)) return `${domain}'s page cache is off in SpinupWP, so there's nothing to share.`
+  const plain = await seePage(domain, "/", "text/html", fetcher)
+  const images = await seePage(domain, "/", "text/html,image/avif,image/webp", fetcher)
+  if (!plain || !images || plain.status !== 200 || images.status !== 200) return `${domain}'s home page didn't answer 200, so the page cache can't be checked.`
+  if (!plain.cache || plain.cache === "BYPASS") return `${domain}'s home page isn't served from the page cache.`
+  const other = unsharedVary(plain.vary)
+  if (other.length) return `${domain} says its pages also differ by ${other.join(", ")}, so visitors can't share one copy.`
+  const modern = (s: string) => (s.match(/\.(webp|avif)\b/gi) ?? []).length
+  if (modern(plain.body) !== modern(images.body)) return `${domain} puts different images in a page for browsers that accept WebP or AVIF, so visitors can't share one copy.`
+  return null
+}
+
 // ---- propose ----------------------------------------------------------------------------
 
 export type Failure = { ok: false; reason: string; message: string; remedy?: string }
@@ -214,6 +267,12 @@ export async function propose(ctx: ProposeContext, onStage: (line: string) => vo
   const m = await syncMirror(domain, ctx.target)
   if (!m.ok) return { ok: false, reason: "mirror_failed", message: m.message }
 
+  if (f.fix.template === "share-page-cache") {
+    onStage("Checking the page cache")
+    const why = await cantShare(domain, ctx.fetcher)
+    if (why) return { ok: false, reason: "invalid_fix", message: `Samurai won't apply ${f.id}'s fix: ${why}` }
+  }
+
   const all = listProposals(ctx.dir)
   const previous = readMirrorFile(domain)
   const expected = renderFile(appliedBlocks(domain, all))
@@ -228,12 +287,15 @@ export async function propose(ctx: ProposeContext, onStage: (line: string) => vo
 
   onStage(`Checking ${domain} from outside, before`)
   const alreadyInEffect: CheckResult[] = []
-  for (const c of r.rendered.checks.filter((c) => c.expect !== "same-as-before")) {
-    const res = judge(c, await probe(domain, c.path, c.userAgent, ctx.fetcher))
+  // same-as-before and cache-bypass guard against harm; the rest say what the
+  // fix is for, so they're what can already be in effect.
+  const goals = r.rendered.checks.filter((c) => c.expect !== "same-as-before" && c.expect !== "cache-bypass")
+  for (const c of goals) {
+    const res = c.expect === "cache-shared" ? await checkCache(domain, c, ctx.fetcher) : judge(c, await probe(domain, c.path, c.userAgent, ctx.fetcher))
     if (res.ok) alreadyInEffect.push(res)
   }
-  const pathChecks = r.rendered.checks.filter((c) => c.expect !== "same-as-before").length
-  if (pathChecks > 0 && alreadyInEffect.length === pathChecks) {
+  if (goals.length > 0 && alreadyInEffect.length === goals.length) {
+    if (f.fix.template === "share-page-cache") return { ok: false, reason: "already_in_effect", message: `${domain}'s visitors already share one cached copy of a page, so there's nothing for Samurai to add.`, remedy: `Mark ${f.id} done or won't fix instead.` }
     return { ok: false, reason: "already_in_effect", message: `Every request the fix is meant to stop is already stopped (${alreadyInEffect.map((c) => `${c.path} → ${c.got}`).join(", ")}), so there's nothing for Samurai to add.`, remedy: `Mark ${f.id} done or won't fix instead.` }
   }
 
@@ -248,9 +310,9 @@ export async function propose(ctx: ProposeContext, onStage: (line: string) => vo
   return { ok: true, proposal, alreadyInEffect }
 }
 
-function readMirrorFile(domain: string): string {
+function readMirrorFile(domain: string, file = SAMURAI_FILE): string {
   try {
-    return readFileSync(join(mirrorDir(domain), SAMURAI_FILE), "utf8")
+    return readFileSync(join(mirrorDir(domain), file), "utf8")
   } catch {
     return ""
   }
@@ -317,6 +379,7 @@ export const SETTLE_MS = { first: 2_000, retry: 5_000 }
 
 async function runChecks(p: Proposal, before: Map<string, number | "refused">, fetcher?: Fetcher, sleep: (ms: number) => Promise<void> = Bun.sleep): Promise<CheckResult[]> {
   const one = async (c: Check) => {
+    if (c.expect === "cache-shared" || c.expect === "cache-bypass") return checkCache(p.domain, c, fetcher)
     const ua = c.expect === "same-as-before" ? (c.userAgent ?? BROWSER_UA) : c.userAgent
     return judge(c, await probe(p.domain, c.path, ua, fetcher), before.get(`${c.path}|${c.userAgent ?? ""}`))
   }

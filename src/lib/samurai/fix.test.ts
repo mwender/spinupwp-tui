@@ -221,3 +221,58 @@ describe("rollback", () => {
     expect(await rollbackProposal(r.proposal.id, ctx(site()))).toMatchObject({ ok: false, reason: "not_applied" })
   })
 })
+
+// A site with a page cache that behaves as nginx's does: a copy per Accept
+// header while the page says "Vary: accept", one shared copy once samurai.conf
+// ignores Vary, and $skip_cache honoured.
+function cachingSite(opts: { vary?: string; bypassAll?: boolean; ignoreRules?: boolean; webp?: boolean } = {}): Fetcher {
+  const stored = new Set<string>()
+  return async (_url, init) => {
+    const accept = String((init.headers as Record<string, string>)["accept"] ?? "*/*")
+    const conf = existsSync(join(siteDir, SAMURAI_FILE)) ? readFileSync(join(siteDir, SAMURAI_FILE), "utf8") : ""
+    const on = !opts.ignoreRules && conf.includes("fastcgi_ignore_headers Vary;")
+    const skip = on && new RegExp(/\$http_accept ~\* "(.+)"/.exec(conf)![1]!, "i").test(accept)
+    const key = on ? "shared" : accept
+    const cache = opts.bypassAll || skip ? "BYPASS" : stored.has(key) ? "HIT" : "MISS"
+    if (cache === "MISS") stored.add(key)
+    const img = opts.webp && accept.includes("webp") ? "a.webp" : "a.jpg"
+    return new Response(`<img src="${img}">`, { status: 200, headers: { "fastcgi-cache": cache, vary: opts.vary ?? "Accept-Encoding, accept, content-type" } })
+  }
+}
+
+describe("share-page-cache", () => {
+  const T3 = () => todo("T-3", { template: "share-page-cache", params: {} })
+  const go = (fetcher: Fetcher) => propose({ todo: T3(), target, by: "o", fetcher, dir: proposals })
+  const pageCacheOn = () => writeFileSync(join(siteDir, "server", "fastcgi-cache.conf"), "fastcgi_ignore_headers Cache-Control Expires;\nset $skip_cache 0;\n")
+  beforeEach(() => {
+    pageCacheOn()
+    writeFileSync(ledger, JSON.stringify(created(T3())) + "\n")
+  })
+
+  test("applies, proves the copy is shared, and closes the to-do", async () => {
+    const fetcher = cachingSite()
+    const r = await go(fetcher)
+    if (!r.ok) throw new Error(r.message)
+    const a = await applyProposal(r.proposal.id, r.proposal.hash, T3(), ctx(fetcher))
+    if (!a.ok) throw new Error(a.message)
+    expect(a.verification.map((v) => v.got)).toEqual(["HIT", "BYPASS", "200"])
+    expect(serverFile()).toContain("fastcgi_ignore_headers Vary;")
+    expect(ledgerState("T-3")?.state).toBe("done")
+  })
+  test("rolls back when the copies still aren't shared", async () => {
+    const fetcher = cachingSite({ ignoreRules: true })
+    const r = await go(fetcher)
+    if (!r.ok) throw new Error(r.message)
+    expect(await applyProposal(r.proposal.id, r.proposal.hash, T3(), ctx(fetcher))).toMatchObject({ ok: false, reason: "verify_failed", rolledBack: true })
+    expect(serverFile()).toBe(SAMURAI_HEADER)
+  })
+  test("refuses a site whose pages can't be shared, or needn't be", async () => {
+    expect(await go(cachingSite({ vary: "accept, Cookie" }))).toMatchObject({ ok: false, reason: "invalid_fix", message: expect.stringContaining("cookie") })
+    expect(await go(cachingSite({ webp: true }))).toMatchObject({ ok: false, reason: "invalid_fix", message: expect.stringContaining("WebP") })
+    expect(await go(cachingSite({ bypassAll: true }))).toMatchObject({ ok: false, reason: "invalid_fix" })
+    const shared: Fetcher = async () => new Response("", { headers: { "fastcgi-cache": "HIT" } })
+    expect(await go(shared)).toMatchObject({ ok: false, reason: "already_in_effect" })
+    rmSync(join(siteDir, "server", "fastcgi-cache.conf"))
+    expect(await go(cachingSite())).toMatchObject({ ok: false, reason: "invalid_fix", message: expect.stringContaining("page cache is off") })
+  })
+})
