@@ -55,7 +55,7 @@ export function nav(here: Section): string {
   <a href="/#modules">Modules</a>
   <a href="/news/"${cur("news")}>News</a>
   <a href="/changelog/"${cur("changelog")}>Changelog</a>
-  <a href="${REPO}">GitHub</a>
+  <a href="${REPO}" class="hide-xs">GitHub</a>
 </div></nav>`
 }
 

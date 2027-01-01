@@ -132,6 +132,13 @@ footer .note { flex-basis: 100%; }
   .row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .toast { left: 12px; right: 12px; }
 }
+/* Phones: the footer also links to GitHub, so the menu drops it to fit. */
+@media (max-width: 450px) {
+  nav .wrap { gap: 14px; font-size: 13px; }
+  nav .logo { white-space: nowrap; }
+  nav .hide-xs { display: none; }
+}
+@media (max-width: 350px) { nav .wrap { gap: 10px; font-size: 12px; } }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .shot, .card, .row, .toast { transition: none; } }
 
 /* ---- Subpages: changelog and news ------------------------------------------ */
