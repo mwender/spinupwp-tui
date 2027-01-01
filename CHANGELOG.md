@@ -11,6 +11,10 @@ version; such changes are called out here.
 
 ## [Unreleased]
 
+## [1.4.0-alpha.6] - 2027-01-01
+
+A pre-release on npm's `next` tag; `@latest` and Homebrew stay on 1.3.0.
+
 ### Added
 - **Urgent to-dos.** Sentinel can mark a to-do urgent, when waiting a day could cause real harm, and the Reports tab puts its site first. Earlier to-dos titled "URGENT: …" count too. `spinuptui todos` says which are urgent.
 
@@ -18,6 +22,7 @@ version; such changes are called out here.
 - **The Reports tab starts with a site, not a list of everything.** Pick a site or server (the worst are first, and `/` finds one by name), then one of its jobs, grouped into urgent, what Samurai can fix, your call, and by hand. A job's screen says what's wrong, what the fix does and what you can do, with the main action already selected. `⏎` goes in and `esc` comes back. It replaces the two side-by-side lists and their `Tab`, `v`, `t` and `x` keys.
 - **Sentinel's own notes are out of your way.** Its `sentinel` and `watch` to-dos, which don't wait on you, have their own row at the bottom of the tab and aren't counted in a site's open to-dos.
 - **Sentinel writes shorter to-do titles,** in plain words and without repeating the site's name.
+- **Samurai can be set up on sites with hand-written nginx files.** Setup used to refuse sites managed by one particular deploy tool. Samurai still writes only its own `server/samurai.conf`.
 
 ### Fixed
 - **Scrolling fast in the Reports tab no longer drops key presses.**
@@ -1614,7 +1619,8 @@ Initial tagged release.
 ### Notes
 - Read-only release: works with a SpinupWP **Read Only** API token.
 
-[Unreleased]: https://github.com/mwender/spinupwp-tui/compare/v1.4.0-alpha.5...HEAD
+[Unreleased]: https://github.com/mwender/spinupwp-tui/compare/v1.4.0-alpha.6...HEAD
+[1.4.0-alpha.6]: https://github.com/mwender/spinupwp-tui/compare/v1.4.0-alpha.5...v1.4.0-alpha.6
 [1.4.0-alpha.5]: https://github.com/mwender/spinupwp-tui/compare/v1.4.0-alpha.4...v1.4.0-alpha.5
 [1.4.0-alpha.4]: https://github.com/mwender/spinupwp-tui/compare/v1.4.0-alpha.3...v1.4.0-alpha.4
 [1.4.0-alpha.3]: https://github.com/mwender/spinupwp-tui/compare/v1.4.0-alpha.2...v1.4.0-alpha.3
