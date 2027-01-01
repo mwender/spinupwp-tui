@@ -117,12 +117,17 @@ Every report ends with what to do about it, and Sentinel keeps those recommendat
 - **A fix that didn't hold comes back.** If something marked done is back, the agent reopens it, and the page that announces the report says so. That's the only change the agent can make: closing, won't-fixing and snoozing are yours.
 - The page for each report lists the items it created or confirmed, and the digest has a line with what's open, by kind, and what changed.
 
-Work the list on the **Reports** tab (`7`). It has two lists, and `Tab` switches between them:
+Work the list on the **Reports** tab (`7`). It shows one thing at a time: `⏎` goes in, `esc` comes back.
 
-- **Reports:** every report in your workspace, newest first, with the site, the monitor that paged, how many of its to-dos are still open, and its summary. `⏎` reads the report in the right-hand pane, and `o` opens the file.
-- **To-dos:** grouped by fleet, server and site, open ones first. `v` shows other states and `t` one kind. The right-hand pane has the item's detail, every report it appears in, and its history. `d` marks it done, `w` won't fix (the reason is required, because Sentinel reads it), `s` snoozes it to a date, `c` adds a comment and `r` reopens it. The legend shows only the keys that apply to the selected item, and `⏎` jumps to its newest report.
+1. **Pick a place.** The first screen lists the sites and servers with open jobs, the worst first, with how many jobs each has, how many are urgent, and how many [Samurai](samurai.md) can fix. `/` finds a site by name.
+2. **Pick a job.** They're grouped by what you'd do: urgent, what Samurai can fix, your call (a decision), and by hand.
+3. **Do it.** The job's screen says what's wrong and what the fix does, with the main action already selected. The everyday actions are listed under it, and **More…** has the rest: snooze, won't fix (the reason is required, because Sentinel reads it), comment, and the job's history. The letter beside an action runs it directly.
 
-A site with open to-dos says so in its details on the Servers tab, and `⏎` on it opens the Reports tab filtered to that site. `x` shows every site again.
+**What doesn't need you is out of the way, at the bottom of the first screen:** Sentinel's notes (the `sentinel` and `watch` kinds: how to tune it, and what to look at if something happens again), snoozed and closed jobs, and every report, newest first. The counts leave the notes out. `o` opens a report's file.
+
+**Urgent means waiting a day could cause real harm**, such as exposed passwords or a site losing orders. Sentinel sets it, on a new to-do or one already on record.
+
+A site with open jobs says so in its details on the Servers tab, and `⏎` on it opens that site's jobs.
 
 Or work it from the command line:
 
@@ -138,7 +143,7 @@ spinuptui todos reopen T-41
 
 ### Talk a to-do over with Claude
 
-Press `a` on a to-do, or run `spinuptui todos session T-12`, and SpinupTUI starts a Claude Code session for it on this machine, named `Samurai (T-12): <title>`. Open it from the Claude app's session list (it uses Remote Control) and carry on the conversation from any device. The session starts by reading the to-do's reports and tells you what it thinks the problem is, what it would do, and what it needs from you. It changes nothing until you say so.
+Choose **Work on it with Claude** on a job (or press `a`), or run `spinuptui todos session T-12`, and SpinupTUI starts a Claude Code session for it on this machine, named `Samurai (T-12): <title>`. Open it from the Claude app's session list (it uses Remote Control) and carry on the conversation from any device. The session starts by reading the to-do's reports and tells you what it thinks the problem is, what it would do, and what it needs from you. It changes nothing until you say so.
 
 - **It runs where the work is:** Sentinel's folder, with the reports, every `SITE.md` and your `AGENTS.md`. For a site's plugin or nginx to-do, it runs in the site's linked local copy instead, if SpinupTUI knows one (`L` on the site).
 - **One conversation per to-do.** Press `a` again and you get the same session: the running one, or the old one resumed and told what has changed on the to-do since.
@@ -146,7 +151,7 @@ Press `a` on a to-do, or run `spinuptui todos session T-12`, and SpinupTUI start
 - **Its worktree is cleaned up when its work is on main.** A session may work in a git worktree. Once the to-do is closed and the session stopped, the worktree is removed, but only when it has no uncommitted changes and every file it changed reads the same on the remote's main. Otherwise it's kept, and noted in Sentinel's `todo-sessions.log`.
 - **A session that can't log in is stopped and reported.** If Claude Code on this machine has no usable login when a session starts, the session would otherwise sit idle and never reach the Claude app. SpinupTUI spots Claude Code's login error, stops the session, and tells you to check `claude auth status`; pressing `a` again then starts a fresh session. It can also happen for a moment while Claude Code renews its login, in which case trying again is enough.
 - **Claude Code has to be allowed in that folder first.** The first time, SpinupTUI tells you to run `claude` there once and accept the trust prompt.
-- **You choose how often it asks, with `p` in the To-dos list.** At the default, "Claude asks: every step", the session asks in the Claude app before each command it runs, even a read. Press `p` for "Claude asks: before changes": the session investigates on its own, and still asks you in the conversation before it changes a server, a monitor, DNS, or a site's code or settings. That second check comes from the session's instructions, not from Claude Code, so it holds either way; with prompts off it's the only check. The setting applies to the next session you start or resume, not to one already running, and is saved as `sessionPermissionMode` under `sentinel` in `config.json` (`bypassPermissions` when prompts are off).
+- **You choose how often it asks, with "Claude asks" under a job's More… (`p`).** At the default, "Claude asks: every step", the session asks in the Claude app before each command it runs, even a read. Press `p` for "Claude asks: before changes": the session investigates on its own, and still asks you in the conversation before it changes a server, a monitor, DNS, or a site's code or settings. That second check comes from the session's instructions, not from Claude Code, so it holds either way; with prompts off it's the only check. The setting applies to the next session you start or resume, not to one already running, and is saved as `sessionPermissionMode` under `sentinel` in `config.json` (`bypassPermissions` when prompts are off).
 
 A Claude session working on a to-do signs its changes `--as claude` (`claude@<machine>`), so its notes are kept apart from yours: Sentinel reads them as another agent's findings, and only you can mark something won't fix or snooze it.
 

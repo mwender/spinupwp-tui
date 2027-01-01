@@ -261,7 +261,7 @@ export function App() {
       case "7":
         return store.setRoute("reports")
       case "r":
-        // Reports uses r for reopen, and reloads its own files.
+        // Reports reloads its own files.
         if (store.route === "reports") return
         return void store.refresh()
       case "?":
@@ -269,6 +269,7 @@ export function App() {
       case "i":
         return setShowExplain(true)
       case "/":
+        if (store.route === "reports") return // finds a site within the tab
         return store.setRoute("search")
     }
   })

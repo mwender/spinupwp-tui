@@ -19,6 +19,9 @@ export interface ListProps<T> {
   emptyText?: string
   // Optional fixed key extractor; defaults to index.
   keyFor?: (item: T, index: number) => string | number
+  // Rows that can't be selected (headings, gaps). They scroll into view with the
+  // row below them, and the position counter leaves them out.
+  skip?: (item: T) => boolean
 }
 
 export function List<T>({
@@ -29,20 +32,24 @@ export function List<T>({
   focused = true,
   emptyText = "Nothing here.",
   keyFor,
+  skip,
 }: ListProps<T>) {
   const [offset, setOffset] = useState(0)
   const rows = Math.max(1, viewportRows)
+  // The selected row, or the first of the headings directly above it.
+  let top = selectedIndex
+  if (skip) while (top > 0 && items[top - 1] && skip(items[top - 1]!)) top--
 
   // Keep the selected row within the visible window [offset, offset+rows).
   useEffect(() => {
     setOffset((cur) => {
       const maxOffset = Math.max(0, items.length - rows)
       let next = cur
-      if (selectedIndex < cur) next = selectedIndex
+      if (top < cur) next = top
       else if (selectedIndex >= cur + rows) next = selectedIndex - rows + 1
       return Math.min(Math.max(0, next), maxOffset)
     })
-  }, [selectedIndex, rows, items.length])
+  }, [selectedIndex, top, rows, items.length])
 
   if (items.length === 0) {
     return (
@@ -56,6 +63,9 @@ export function List<T>({
   const visible = items.slice(start, start + rows)
   const hasAbove = start > 0
   const hasBelow = start + rows < items.length
+
+  const at = skip ? items.slice(0, selectedIndex + 1).filter((i) => !skip(i)).length : selectedIndex + 1
+  const of = skip ? items.filter((i) => !skip(i)).length : items.length
 
   return (
     <box style={{ flexGrow: 1, flexDirection: "column" }}>
@@ -79,7 +89,7 @@ export function List<T>({
       {(hasAbove || hasBelow) && (
         <box style={{ flexDirection: "row", justifyContent: "flex-end", height: 1 }}>
           <text
-            content={`${hasAbove ? "↑" : " "}${hasBelow ? "↓" : " "} ${selectedIndex + 1}/${items.length}`}
+            content={`${hasAbove ? "↑" : " "}${hasBelow ? "↓" : " "} ${at}/${of}`}
             fg={theme.textFaint}
           />
         </box>

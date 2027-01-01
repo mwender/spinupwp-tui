@@ -29,7 +29,7 @@ const SUBTITLES: Record<Route, string> = {
   search: "Jump to any server or site by name  ·  Tab hands focus to the result's actions",
   events: "Recent deploys, reboots, and operations across your account",
   modules: "What keeps working after you close SpinupTUI  ·  ⏎ set up the selected module",
-  reports: "Sentinel's reports and the to-dos they leave you  ·  Tab switches lists  ·  ⏎ read or jump",
+  reports: "Pick a site, then work through what Sentinel found  ·  ⏎ opens  ·  esc goes back",
 }
 
 // SpinupWP allows 60 API requests a minute. Show what's left of this minute so

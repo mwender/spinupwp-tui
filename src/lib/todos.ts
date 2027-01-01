@@ -33,10 +33,10 @@ interface Base {
 }
 
 export type TodoEvent =
-  | (Base & { event: "created"; kind: TodoKind; scope: Scope; title: string; detail?: string; fix?: Fix; report?: string })
-  | (Base & { event: "report"; report: string; text?: string })
+  | (Base & { event: "created"; kind: TodoKind; scope: Scope; title: string; detail?: string; fix?: Fix; report?: string; urgent?: true })
+  | (Base & { event: "report"; report: string; text?: string; urgent?: true })
   | (Base & { event: "comment"; text: string })
-  | (Base & { event: "done" | "wontfix" | "reopened" | "regressed"; text?: string; report?: string })
+  | (Base & { event: "done" | "wontfix" | "reopened" | "regressed"; text?: string; report?: string; urgent?: true })
   | (Base & { event: "snoozed"; until: string; text?: string })
   | (Base & { event: "fix-applied" | "fix-rolled-back"; proposal: string; text?: string })
 
@@ -53,6 +53,7 @@ export interface Todo {
   title: string
   detail?: string
   fix?: Fix
+  urgent?: true
   state: TodoState
   until?: string
   reports: string[]
@@ -115,6 +116,7 @@ export function fold(events: TodoEvent[]): Map<string, Todo> {
         title: e.title,
         ...(e.detail ? { detail: e.detail } : {}),
         ...(e.fix ? { fix: e.fix } : {}),
+        ...(e.urgent ? { urgent: true as const } : {}),
         state: e.kind === "note" ? "done" : "open",
         reports: e.report ? [e.report] : [],
         comments: [],
@@ -129,6 +131,7 @@ export function fold(events: TodoEvent[]): Map<string, Todo> {
     if (!f) continue // an event for an item this clone hasn't seen created
     f.history.push(e)
     f.updatedAt = e.at
+    if ("urgent" in e && e.urgent) f.urgent = true
     if ("report" in e && e.report && !f.reports.includes(e.report)) f.reports.push(e.report)
     if ("text" in e && e.text) f.comments.push({ at: e.at, by: e.by, text: e.text })
     const to = stateAfter(e)
@@ -167,6 +170,14 @@ export function effectiveState(f: Todo, now: Date): TodoState {
 }
 
 export const isOpen = (f: Todo, now: Date) => effectiveState(f, now) === "open"
+
+// Real harm until someone acts. Before the flag existed, Sentinel put the word at
+// the front of the title, so those still count.
+export const isUrgent = (f: Todo) => f.urgent === true || /^urgent\b/i.test(f.title)
+
+// Sentinel talking to itself: how to tune it, and what to look at if it happens
+// again. Nothing here waits on a person, unless it's urgent.
+export const isNote = (f: Todo) => (f.kind === "sentinel" || f.kind === "watch" || f.kind === "note") && !isUrgent(f)
 
 const idNumber = (id: string) => Number(/^T-(\d+)$/.exec(id)?.[1] ?? 0)
 
@@ -330,7 +341,7 @@ export function planEntries(entries: BlockEntry[], items: Map<string, Todo>, rep
         if (!fix) out.warnings.push(`${id}: dropped its fix (${v.why})`)
       }
       const detail = str(e.detail, 1000)
-      out.events.push({ ...base, id, event: "created", kind, scope: scope.toLowerCase(), title, ...(detail ? { detail } : {}), ...(fix ? { fix } : {}), report })
+      out.events.push({ ...base, id, event: "created", kind, scope: scope.toLowerCase(), title, ...(detail ? { detail } : {}), ...(fix ? { fix } : {}), ...(e.urgent === true ? { urgent: true as const } : {}), report })
       out.created.push(id)
       if (ref.toLowerCase() !== "new") out.placeholders.set(ref.toLowerCase(), id)
       continue
@@ -341,12 +352,13 @@ export function planEntries(entries: BlockEntry[], items: Map<string, Todo>, rep
       continue
     }
     const text = str(e.text, 1000)
+    const urgent = e.urgent === true ? { urgent: true as const } : {}
     if (e.event === "regressed" && (f.state === "done" || f.state === "snoozed")) {
-      out.events.push({ ...base, id: f.id, event: "regressed", ...(text ? { text } : {}), report })
+      out.events.push({ ...base, id: f.id, event: "regressed", ...(text ? { text } : {}), ...urgent, report })
       out.regressed.push({ id: f.id, title: f.title, text })
     } else {
       // still-open, or a regressed on an item that's already open: attach the report.
-      out.events.push({ ...base, id: f.id, event: "report", report, ...(text ? { text } : {}) })
+      out.events.push({ ...base, id: f.id, event: "report", report, ...(text ? { text } : {}), ...urgent })
       out.stillOpen.push(f.id)
     }
   }
@@ -401,7 +413,7 @@ export function ledgerSection(list: Todo[], now: Date): string {
     const said = [...f.comments].reverse().find((c) => c.by.startsWith("operator"))
     const noted = [...f.comments].reverse().find((c) => c.by.startsWith("claude"))
     return (
-      `- ${f.id} [${label}, ${f.kind}, ${f.scope}] ${f.title}` +
+      `- ${f.id} [${label}${isUrgent(f) ? ", urgent" : ""}, ${f.kind}, ${f.scope}] ${f.title}` +
       (said ? `\n  The operator said (${said.at.slice(0, 10)}): "${said.text}"` : "") +
       (noted ? `\n  A Claude session noted (${noted.at.slice(0, 10)}): "${noted.text}"` : "")
     )
@@ -411,9 +423,11 @@ export function ledgerSection(list: Todo[], now: Date): string {
 
 export const BLOCK_INSTRUCTIONS = `After the report, end your answer with a fenced block, \`\`\`todos ... \`\`\`, holding a JSON list: the to-do list Sentinel keeps for the operator. One entry per bullet in your Follow-ups section:
 
-- A new one: {"ref": "new-1", "kind": "...", "scope": "...", "title": "...", "detail": "..."}. Number them new-1, new-2, and so on, and tag the matching bullet in the report with [new-1], which Sentinel replaces with the real ID. kind is one of ${TODO_KINDS.join(", ")}: monitoring is Uptime Kuma, plugin is plugin, theme or core code, server is the OS, PHP-FPM, Redis or swap, sentinel is tuning Sentinel or SpinupTUI, decision needs the operator's call, watch means check again if it recurs, and note is something you did yourself (it's recorded, never open). Something you tried and couldn't do, such as an edit you weren't allowed to make, is not a note: it's a to-do for a person, of the kind it concerns. scope is "site:<domain>", "server:<server host>" or "fleet". title is one short line; detail says why.
+- A new one: {"ref": "new-1", "kind": "...", "scope": "...", "title": "...", "detail": "..."}. Number them new-1, new-2, and so on, and tag the matching bullet in the report with [new-1], which Sentinel replaces with the real ID. kind is one of ${TODO_KINDS.join(", ")}: monitoring is Uptime Kuma, plugin is plugin, theme or core code, server is the OS, PHP-FPM, Redis or swap, sentinel is tuning Sentinel or SpinupTUI, decision needs the operator's call, watch means check again if it recurs, and note is something you did yourself (it's recorded, never open). Something you tried and couldn't do, such as an edit you weren't allowed to make, is not a note: it's a to-do for a person, of the kind it concerns. scope is "site:<domain>", "server:<server host>" or "fleet". title is one short line for a busy person: start with a verb, stay under 70 characters, say it in plain words, and leave out the site's name (scope has it), dates and the reason. "Block /xmlrpc.php" is a good title. detail says why, and its first sentence says what goes wrong if nobody acts.
 - One already on record: {"ref": "T-12", "event": "still-open", "text": "what this incident adds"}, and tag the bullet [T-12]. Don't create a new item for something already on record.
 - One marked done whose problem is back: {"ref": "T-7", "event": "regressed", "text": "the evidence"}.
+
+Add "urgent": true to an entry, new or on record, only when waiting a day could cause real harm: data or passwords exposed, a break-in, a site down or losing orders or form entries now. Scans, noise, tuning and recurring false alarms are never urgent. Don't write URGENT in a title.
 
 Only for kind nginx, and only when the change is one of these, add a fix: {"template": "deny-paths", "params": {"paths": ["= /exact", "^~ /prefix/", "~ ^/regex\\\\.php$"], "status": 403}}, {"template": "gone-paths", "params": {"paths": [...]}}, {"template": "block-user-agent", "params": {"pattern": "..."}}, or {"template": "cloudflare-real-ip", "params": {}} when a proxied site's log shows only Cloudflare addresses. Any other nginx change has no fix; describe it in detail instead.
 

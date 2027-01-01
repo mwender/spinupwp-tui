@@ -5,7 +5,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { isAbsolute, join, relative } from "node:path"
 import { loadConfig } from "../config.ts"
-import { effectiveState, extractTodos, fillPlaceholders, TODO_KINDS, todoNote, planEntries, readLedger, sortById, withLedger, type Todo } from "./todos.ts"
+import { effectiveState, extractTodos, fillPlaceholders, isUrgent, TODO_KINDS, todoNote, planEntries, readLedger, sortById, withLedger, type Todo } from "./todos.ts"
 import { changeTodo, commitLedger, signedBy, stateLabel, type TodoAction } from "./todoActions.ts"
 import { loadSessions, openTodoSession, STOP_NOTE } from "./todoSession.ts"
 import { sentinelSettings } from "./sentinelState.ts"
@@ -54,7 +54,7 @@ async function commit(message: string): Promise<void> {
 
 export function describeTodo(f: Todo, now = new Date()): string {
   const label = stateLabel(effectiveState(f, now), f.until)
-  return `${f.id.padEnd(6)} ${label.padEnd(9)} ${f.kind.padEnd(10)} ${f.scope}\n       ${f.title}`
+  return `${f.id.padEnd(6)} ${label.padEnd(9)} ${f.kind.padEnd(10)} ${f.scope}${isUrgent(f) ? "  urgent" : ""}\n       ${f.title}`
 }
 
 export async function runTodos(argv: string[]): Promise<number> {

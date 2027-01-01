@@ -10,6 +10,7 @@ SpinupWP manages most of a site's nginx config itself and rewrites it on its own
 
 - **The gate is a root-owned script, `/usr/local/sbin/spinuptui-nginx`**, run by a dedicated `spinuptui-nginx` user through sudo, which may run that one command and nothing else.
 - **Each site has its own allowlist** of files the gate may write, owned by root on the server. For Samurai that's `server/samurai.conf`, so SpinupWP's own files are never touched.
+- **nginx files you've added yourself stay yours.** Samurai works alongside them and never edits them. If one of its rules conflicts with yours, `nginx -t` fails and the rule is taken back out.
 - **Each machine has its own deploy key per site**, and the server pins each key to its site, so a key can only act on that one site. A stolen key could rewrite that site's `samurai.conf`, and nothing else.
 - **Every change is tested.** The gate runs `nginx -t` before reloading, and puts the previous files back if the test or the reload fails. It keeps the last 30 versions under `/var/backups/spinuptui/nginx/<site>/`.
 - **SpinupTUI checks the gate before using it.** It installs only the gate it ships, and refuses to push through one whose version or contents differ.
@@ -40,14 +41,14 @@ Setup shows every step first, and runs only when you confirm:
 
 ## Applying a fix
 
-In the Reports tab's to-do list, an nginx to-do with a fix shows **`f` apply fix**. Press it:
+On the Reports tab, a site's jobs that Samurai has a template for are under **Samurai can fix these**. Open one and choose **Review the fix, then apply it** (or press `f`):
 
 1. **Samurai proposes.** It refreshes its copy of the site's config, renders the rule from the fix's template, and shows you exactly what it would add to `server/samurai.conf`, and the checks it will make from outside afterwards. Nothing has changed yet. If every request the fix is meant to stop is already stopped, it says so and proposes nothing.
 2. **`y` applies exactly that proposal.** The gate runs `nginx -t` before reloading, and puts the previous file back if the test fails.
 3. **Samurai checks the site from outside**: each blocked path answers with the status the rule sets, and the home page answers as it did before. A check that fails is tried once more a few seconds later. If it still fails, Samurai puts the previous file back by itself and pages you through Beacon.
 4. **The to-do is marked done**, with the proposal and the checks recorded on it.
 
-**`u` on a fixed to-do rolls it back.** The rule comes out through the gate the same way, Samurai checks the home page still answers, and the to-do opens again.
+**`u` on a fixed to-do rolls it back** (it's under "Done and won't fix" on the tab's first screen). The rule comes out through the gate the same way, Samurai checks the home page still answers, and the to-do opens again.
 
 From a terminal:
 
