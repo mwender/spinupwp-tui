@@ -49,7 +49,9 @@ In the Reports tab's to-do list, an nginx to-do with a fix shows **`f` apply fix
 
 **`u` on a fixed to-do rolls it back.** The rule comes out through the gate the same way, Samurai checks the home page still answers, and the to-do opens again.
 
-**Rolling back `share-page-cache` also purges the site's page cache,** because the shared copies would otherwise stay in it for up to a month. That needs a Read/Write API token; without one, Samurai tells you to purge it in SpinupWP.
+**Rolling back `share-page-cache` asks about the page cache.** Its shared copies stay there until they expire, and JSON and Markdown requests can be answered with them. Purging clears them, but it empties the site's whole page cache, so every page is rendered again the next time it's asked for: on a busy server, pick a quiet moment or keep the cache. In the app, `y` rolls back and purges, `k` rolls back and keeps it. In a terminal, pass `--purge-cache` or `--keep-cache`. The purge needs a Read/Write API token; if it can't be confirmed, Samurai says so. A render that was already under way can store one more shared copy just after the purge, so purge again in SpinupWP if you still see one. When Samurai rolls the rule back by itself after a failed check, it never purges.
+
+**Don't apply or roll back `share-page-cache` with 1.4.0-alpha.5 or older.** Those versions don't know its checks and pass them on any page that loads, and they roll it back without mentioning the page cache.
 
 **A to-do without a fix can be given one.** When you (or a Claude session) work out that one of the templates is the answer, `spinuptui todos fix T-23 --template <name> [--params <json>]` attaches it. From there it's proposed, applied and rolled back like any other. If the to-do already has a fix, pass `--replace` to swap it; a proposal made for the old fix can no longer be applied.
 
@@ -58,7 +60,7 @@ From a terminal:
 ```sh
 spinuptui samurai propose T-31          # prints the change, the checks, and the apply command
 spinuptui samurai apply <proposal> --hash <hash>
-spinuptui samurai rollback <proposal>
+spinuptui samurai rollback <proposal>   # share-page-cache: add --purge-cache or --keep-cache
 spinuptui samurai list
 ```
 
@@ -86,7 +88,7 @@ Samurai only ever writes one of these, and checks the parameters itself before r
 
 - **Paths that would break the site.** It refuses any path rule that would also catch something a WordPress site needs: `/`, `/index.php`, `/wp-login.php`, `/wp-admin/`, `/wp-json/`, uploads, themes and plugins, `/wp-cron.php`, feeds, sitemaps, `robots.txt`, `xmlrpc.php`, ACME challenges, or ordinary pages.
 - **User-agent rules that would block someone who should get in.** It refuses any rule that would also block Googlebot, Bingbot, Applebot and other search engines, social previews, Uptime Kuma, or an ordinary browser.
-- **Sharing pages that really differ.** It refuses `share-page-cache` when the site's page cache is off, when its home page or one of up to five pages linked from it also varies by anything else (cookies, language, user agent), or when one of them gives WebP or AVIF browsers different images. It looks again just before applying. It's a sample: if only some pages differ by visitor, check those yourself first.
+- **Sharing pages that really differ.** It refuses `share-page-cache` when the site's page cache is off, when its home page or one of up to five pages linked from it also varies by anything else (cookies, language, user agent), when one of them gives WebP or AVIF browsers different images, or when the site compresses its pages itself (a shared copy could then reach a client that can't read it). If a page times out or answers with an error, Samurai says it couldn't check and changes nothing. It looks again just before applying. It's a sample, so name one page of each other kind the site has: `spinuptui samurai propose T-23 --pages /product/example/,/events/example/`. A site whose own domain redirects elsewhere (to `www`, say) is refused, because its home page can't be checked.
 - **nginx syntax.** Parameters can't carry braces, quotes, semicolons or newlines, and patterns are limited to a safe subset.
 - **Plain prefixes are made strict.** A plain prefix is written as `^~`, so a PHP file under it can't slip past to SpinupWP's PHP handler.
 

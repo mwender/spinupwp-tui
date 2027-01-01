@@ -8,7 +8,7 @@ import { SpinupWPClient } from "../api/client.ts"
 import { resolveSiteByDomain } from "./cliSsh.ts"
 import { getSudoPassword } from "./keychain.ts"
 import { applySetup, keyPath, planSetup, type SetupContext, type SetupPlan } from "./samurai/setup.ts"
-import { applyProposal, listProposals, loadProposal, propose, rollbackProposal, type ApplyOutcome, type Proposal } from "./samurai/fix.ts"
+import { applyProposal, listProposals, loadProposal, propose, leavesSharedCopies, PURGE_CHOICE, rollbackProposal, type ApplyOutcome, type Proposal } from "./samurai/fix.ts"
 import { purgePageCache } from "./samurai/pageCache.ts"
 import type { GateTarget } from "./samurai/remote.ts"
 import { readLedger } from "./todos.ts"
@@ -20,14 +20,18 @@ export const USAGE = `Usage:
                            check the server, install the spinuptui-nginx gate,
                            register the site, copy its nginx config here and
                            prove the path end to end. --plan changes nothing.
-  spinuptui samurai propose <todo-id> [--json]
+  spinuptui samurai propose <todo-id> [--pages </path/,/path/>] [--json]
                            show exactly what applying the to-do's fix would
                            change, and record it as a proposal. Changes nothing.
+                           --pages (share-page-cache only) names more pages to
+                           check, such as one of each kind the site has
   spinuptui samurai apply <proposal> --hash <hash> [--json]
                            apply that proposal, exactly as shown, then check the
                            site from outside; a failed check rolls it back
-  spinuptui samurai rollback <proposal> [--json]
-                           take an applied fix's rule out again
+  spinuptui samurai rollback <proposal> [--purge-cache | --keep-cache] [--json]
+                           take an applied fix's rule out again. For
+                           share-page-cache, say whether to purge the site's
+                           page cache as well
   spinuptui samurai list [--json]
                            every proposal, applied or not
 
@@ -35,7 +39,7 @@ Setup's one root step uses the server's sudo user and the password SpinupTUI
 saved in the Keychain: connect sudo with S on the server in the Servers tab and
 tick "remember" first.`
 
-export const VALUE_FLAGS = new Set(["--server", "--hash"])
+export const VALUE_FLAGS = new Set(["--server", "--hash", "--pages"])
 
 interface Parsed {
   positionals: string[]
@@ -65,9 +69,9 @@ export async function runSamurai(argv: string[]): Promise<number> {
   const json = p.flags.has("--json")
   const [sub, domain] = p.positionals
   if (sub === "setup") return setup(domain, p, json)
-  if (sub === "propose") return proposeCmd(domain, json)
+  if (sub === "propose") return proposeCmd(domain, p, json)
   if (sub === "apply") return applyCmd(domain, p, json)
-  if (sub === "rollback") return rollbackCmd(domain, json)
+  if (sub === "rollback") return rollbackCmd(domain, p, json)
   if (sub === "list") return listCmd(json)
   return fail(json, "usage", USAGE)
 }
@@ -154,14 +158,14 @@ function printProposal(p: Proposal, already: { path: string; got: string }[] = [
   console.log(`\nApply it with:\n  spinuptui samurai apply ${p.id} --hash ${p.hash}`)
 }
 
-async function proposeCmd(id: string | undefined, json: boolean): Promise<number> {
+async function proposeCmd(id: string | undefined, p: Parsed, json: boolean): Promise<number> {
   if (!id) return fail(json, "usage", USAGE)
   const todo = readLedger().items.get(id.toUpperCase())
   if (!todo) return fail(json, "unknown_todo", `No to-do "${id}".`)
   if (!todo.scope.startsWith("site:")) return fail(json, "not_a_site", `${todo.id} isn't about one site.`)
   const via = await targetFor(todo.scope.slice(5), json)
   if (typeof via === "number") return via
-  const r = await propose({ todo, target: via.target, by: operator() }, progress)
+  const r = await propose({ todo, target: via.target, by: operator(), pages: p.flags.get("--pages")?.split(",").map((x) => x.trim()).filter(Boolean) }, progress)
   if (!r.ok) return fail(json, r.reason, r.message, r.remedy)
   if (json) console.log(JSON.stringify({ ok: true, proposal: r.proposal, alreadyInEffect: r.alreadyInEffect }))
   else printProposal(r.proposal, r.alreadyInEffect)
@@ -192,13 +196,17 @@ async function applyCmd(id: string | undefined, p: Parsed, json: boolean): Promi
   return printOutcome(r, json, `Applied. ${proposal.todoId} is done; roll it back with: spinuptui samurai rollback ${id}`)
 }
 
-async function rollbackCmd(id: string | undefined, json: boolean): Promise<number> {
+async function rollbackCmd(id: string | undefined, p: Parsed, json: boolean): Promise<number> {
   if (!id) return fail(json, "usage", USAGE)
   const proposal = loadProposal(id)
   if (!proposal) return fail(json, "unknown_proposal", `No proposal ${id}.`)
+  const keep = p.flags.has("--keep-cache")
+  if (leavesSharedCopies(proposal) && proposal.status === "applied" && keep === p.flags.has("--purge-cache")) {
+    return fail(json, "choose_cache", `Pass --purge-cache or --keep-cache to say what happens to ${proposal.domain}'s page cache. Nothing was changed.\n${PURGE_CHOICE.map((l) => `  · ${l}`).join("\n")}`)
+  }
   const via = await targetFor(proposal.domain, json)
   if (typeof via === "number") return via
-  const r = await rollbackProposal(id, { ...via, by: operator() }, progress)
+  const r = await rollbackProposal(id, { ...via, by: operator(), keepCache: keep }, progress)
   return printOutcome(r, json, `Rolled back. ${proposal.todoId} is open again.`)
 }
 

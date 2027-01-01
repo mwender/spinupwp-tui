@@ -52,6 +52,7 @@ export interface Proposal {
   previous: string // samurai.conf when the proposal was made
   file: string // samurai.conf as apply will write it
   diff: string
+  pages?: string[] // share-page-cache: pages the operator named, checked again at apply
   createdAt: string
   createdBy: string
   status: ProposalStatus
@@ -186,16 +187,17 @@ interface PageSeen {
   status: number
   cache: string | null // SpinupWP's Fastcgi-Cache header
   vary: string | null
+  encoding: string | null // fetch keeps this header even though it unpacks the body
   body: string
 }
 
 // One GET with a given Accept header, read to the end: nginx doesn't keep a page
 // whose client left early, and it caches HEAD requests separately.
-async function seePage(domain: string, path: string, accept: string, fetcher: Fetcher = fetch): Promise<PageSeen | null> {
+async function seePage(domain: string, path: string, accept: string, fetcher: Fetcher = fetch, encoding?: "gzip" | "identity"): Promise<PageSeen | null> {
   try {
-    const r = await fetcher(`https://${domain}${path}`, { redirect: "manual", keepalive: false, headers: { "user-agent": VERIFY_UA, accept, connection: "close" }, signal: AbortSignal.timeout(30_000) })
+    const r = await fetcher(`https://${domain}${path}`, { redirect: "manual", keepalive: false, headers: { "user-agent": VERIFY_UA, accept, ...(encoding ? { "accept-encoding": encoding } : {}), connection: "close" }, signal: AbortSignal.timeout(30_000) })
     const body = await r.text()
-    return { status: r.status, cache: r.headers.get("fastcgi-cache")?.toUpperCase() ?? null, vary: r.headers.get("vary"), body }
+    return { status: r.status, cache: r.headers.get("fastcgi-cache")?.toUpperCase() ?? null, vary: r.headers.get("vary"), encoding: r.headers.get("content-encoding")?.replace(/^identity$/i, "") || null, body }
   } catch {
     return null
   }
@@ -243,40 +245,85 @@ export function samplePages(domain: string, html: string, max = 5): string[] {
 }
 
 const IMAGES = "image/avif,image/webp"
-const modernImages = (p: PageSeen | null) => (p?.body.match(/\.(webp|avif)\b/gi) ?? []).length
+const modernImages = (p: PageSeen) => (p.body.match(/\.(webp|avif)\b/gi) ?? []).length
+const IMAGE_PAIRS = 5
+
+const differs = (message: string): Failure => ({ ok: false, reason: "invalid_fix", message })
+const unchecked = (domain: string, path: string, seen: PageSeen | null): Failure => ({
+  ok: false,
+  reason: "couldnt_check",
+  message: `Samurai couldn't check whether ${domain}'s visitors can share one copy of ${path}: it ${seen ? `answered ${seen.status}` : "didn't answer in time"}.`,
+  remedy: "Nothing was changed. Try again when the site is answering normally.",
+})
 
 // Why this page's visitors can't share one cached copy, or null when they can.
-async function pageDiffers(domain: string, path: string, plain: PageSeen, fetcher?: Fetcher): Promise<string | null> {
+// A request that isn't answered with a 200 is never taken as a good sign.
+async function pageDiffers(domain: string, path: string, plain: PageSeen, fetcher?: Fetcher): Promise<Failure | null> {
   const where = path === "/" ? "its home page" : path
   const other = unsharedVary(plain.vary)
-  if (other.length) return `${domain} says ${where} also differs by ${other.join(", ")}, so visitors can't share one copy.`
+  if (other.length) return differs(`${domain} says ${where} also differs by ${other.join(", ")}, so visitors can't share one copy.`)
+
+  // nginx compresses what it takes from the cache, so the cached copy itself is
+  // plain. When PHP compresses the page, the cached copy is compressed, and
+  // sharing it would send it to clients that can't read it.
+  let plainCopy = false
+  for (let i = 0; i < 2 && !plainCopy; i++) {
+    const accept = newAccept()
+    const stored = await seePage(domain, path, accept, fetcher, "gzip")
+    if (stored?.status !== 200) return unchecked(domain, path, stored)
+    const again = await seePage(domain, path, accept, fetcher, "identity")
+    if (again?.status !== 200) return unchecked(domain, path, again)
+    if (again.encoding) break
+    plainCopy = FROM_CACHE.includes(again.cache ?? "")
+  }
+  if (!plainCopy) return differs(`${domain} didn't give an uncompressed copy of ${where} from its page cache after a compressed one, so it may compress pages itself. A shared copy could then reach clients that can't read it.`)
+
+  // A page can show different images on every render, so one difference proves
+  // nothing. It counts only when every render for a WebP browser has more such
+  // images than every render for another one.
   const images = await seePage(domain, path, `text/html,${IMAGES}`, fetcher)
-  if (modernImages(plain) === modernImages(images)) return null
-  // A page can show different images on every render. Two fresh renders that
-  // differ as well are taken to mean the site picks images by browser.
-  const again = [await seePage(domain, path, newAccept(), fetcher), await seePage(domain, path, `${newAccept()}, ${IMAGES}`, fetcher)] as const
-  if (again[0] && again[1] && modernImages(again[0]) === modernImages(again[1])) return null
-  return `${domain} seems to put different images in ${where} for browsers that accept WebP or AVIF, so visitors can't share one copy.`
+  if (images?.status !== 200) return unchecked(domain, path, images)
+  if (modernImages(images) <= modernImages(plain)) return null
+  let most = -1
+  let fewest = Infinity
+  for (let i = 0; i < IMAGE_PAIRS; i++) {
+    const without = await seePage(domain, path, newAccept(), fetcher)
+    if (without?.status !== 200) return unchecked(domain, path, without)
+    const withThem = await seePage(domain, path, `${newAccept()}, ${IMAGES}`, fetcher)
+    if (withThem?.status !== 200) return unchecked(domain, path, withThem)
+    most = Math.max(most, modernImages(without))
+    fewest = Math.min(fewest, modernImages(withThem))
+    if (fewest <= most) return null
+  }
+  return differs(`${domain} puts different images in ${where} for browsers that accept WebP or AVIF, so visitors can't share one copy.`)
 }
 
 // Why a site's pages can't share one cached copy, or null when they can. The
-// rule covers every page, so this looks at a few besides the home page. Those
-// that don't answer 200 from the page cache aren't affected by it.
-async function cantShare(domain: string, fetcher?: Fetcher): Promise<string | null> {
+// rule covers every page, so this looks at a few besides the home page, and at
+// any the operator named. Linked pages that aren't served from the page cache
+// aren't affected by the rule. One page at a time: each costs the server a few
+// uncached renders, and the sites that need this rule are often short of room.
+export async function cantShare(domain: string, fetcher?: Fetcher, named: string[] = []): Promise<Failure | null> {
   const settings = readMirrorFile(domain, PAGE_CACHE_FILE)
-  if (!/^\s*set \$skip_cache /m.test(settings)) return `${domain}'s page cache is off in SpinupWP, so there's nothing to share.`
+  if (!/^\s*set \$skip_cache /m.test(settings)) return differs(`${domain}'s page cache is off in SpinupWP, so there's nothing to share.`)
+  const unsure = (p: PageSeen | null) => !p || p.status === 429 || p.status >= 500
   const home = await seePage(domain, "/", "text/html", fetcher)
-  if (home?.status !== 200) return `${domain}'s home page didn't answer 200, so the page cache can't be checked.`
-  if (!home.cache || home.cache === "BYPASS") return `${domain}'s home page isn't served from the page cache.`
-  const why = await pageDiffers(domain, "/", home, fetcher)
+  if (unsure(home)) return unchecked(domain, "/", home)
+  if (home!.status !== 200) return differs(`${domain}'s home page answers ${home!.status}, not 200, so the page cache can't be checked.`)
+  if (!home!.cache || home!.cache === "BYPASS") return differs(`${domain}'s home page isn't served from the page cache.`)
+  const why = await pageDiffers(domain, "/", home!, fetcher)
   if (why) return why
-  const others = await Promise.all(
-    samplePages(domain, home.body).map(async (path) => {
-      const seen = await seePage(domain, path, "text/html", fetcher)
-      return seen?.status === 200 && seen.cache && seen.cache !== "BYPASS" ? pageDiffers(domain, path, seen, fetcher) : null
-    }),
-  )
-  return others.find((w) => w) ?? null
+  for (const path of new Set([...named, ...samplePages(domain, home!.body)])) {
+    const seen = await seePage(domain, path, "text/html", fetcher)
+    if (unsure(seen)) return unchecked(domain, path, seen)
+    if (seen!.status !== 200 || !seen!.cache || seen!.cache === "BYPASS") {
+      if (!named.includes(path)) continue
+      return differs(`${domain}${path} isn't a page served from the page cache (it answered ${seen!.status}${seen!.cache ? `, ${seen!.cache}` : ""}), so it says nothing about sharing. Name another.`)
+    }
+    const w = await pageDiffers(domain, path, seen!, fetcher)
+    if (w) return w
+  }
+  return null
 }
 
 // ---- propose ----------------------------------------------------------------------------
@@ -290,6 +337,7 @@ export interface ProposeContext {
   now?: Date
   fetcher?: Fetcher
   dir?: string // proposals dir (tests)
+  pages?: string[] // share-page-cache: pages to check besides the ones it picks
 }
 
 export async function propose(ctx: ProposeContext, onStage: (line: string) => void = () => {}): Promise<{ ok: true; proposal: Proposal; alreadyInEffect: CheckResult[] } | Failure> {
@@ -306,6 +354,10 @@ export async function propose(ctx: ProposeContext, onStage: (line: string) => vo
     onStage("Fetching Cloudflare's published IP ranges")
     extra.cloudflareRanges = (await fetchCloudflareRanges()) ?? undefined
   }
+  const pages = ctx.pages ?? []
+  if (pages.length && f.fix.template !== "share-page-cache") return { ok: false, reason: "usage", message: "Only share-page-cache takes pages to check." }
+  const notPath = pages.find((p) => !/^\/(?!\/)[^\s?#]*$/.test(p))
+  if (notPath !== undefined) return { ok: false, reason: "usage", message: `"${notPath}" isn't a page's path, like /about/.` }
   const r = render(f.fix, { ...extra, today: now.toISOString().slice(0, 10) })
   if (!r.ok) return { ok: false, reason: "invalid_fix", message: `Samurai won't apply ${f.id}'s fix: ${r.message}` }
 
@@ -318,8 +370,8 @@ export async function propose(ctx: ProposeContext, onStage: (line: string) => vo
 
   if (f.fix.template === "share-page-cache") {
     onStage("Checking the page cache")
-    const why = await cantShare(domain, ctx.fetcher)
-    if (why) return { ok: false, reason: "invalid_fix", message: `Samurai won't apply ${f.id}'s fix: ${why}` }
+    const why = await cantShare(domain, ctx.fetcher, pages)
+    if (why) return why.reason === "invalid_fix" ? { ...why, message: `Samurai won't apply ${f.id}'s fix: ${why.message}` } : why
   }
 
   const all = listProposals(ctx.dir)
@@ -349,7 +401,7 @@ export async function propose(ctx: ProposeContext, onStage: (line: string) => vo
   }
 
   const id = `${now.toISOString().slice(0, 10).replace(/-/g, "")}-${now.toISOString().slice(11, 19).replace(/:/g, "")}-${f.id}`
-  const draft = { id, todoId: f.id, title: f.title, domain, template: f.fix.template, params: f.fix.params, rendered: r.rendered, block: "", previous, file: "", diff: "" }
+  const draft = { id, todoId: f.id, title: f.title, domain, template: f.fix.template, params: f.fix.params, rendered: r.rendered, block: "", previous, file: "", diff: "", ...(pages.length ? { pages } : {}) }
   draft.block = blockFor(draft, r.rendered.lines)
   draft.file = renderFile([...appliedBlocks(domain, all), draft.block])
   draft.diff = lineDiff(previous, draft.file)
@@ -385,21 +437,20 @@ export interface ApplyContext {
   dir?: string
   ledgerPath?: string
   page?: (text: string) => Promise<void> // Beacon, when a fix had to be rolled back
-  purgePageCache?: () => Promise<string | null> // through SpinupWP; what went wrong, or null
+  purgePageCache?: () => Promise<string | null> // rollback: through SpinupWP; what went wrong, or null
+  keepCache?: boolean // rollback: the operator chose not to purge the page cache
   sleep?: (ms: number) => Promise<void> // tests skip the settle pauses
 }
 
 // Taking share-page-cache out leaves its shared copies in the page cache, where
-// JSON and Markdown requests would be answered with them for up to a month. So
-// the rollback purges the cache, or says that someone has to. Returns a
-// sentence for the to-do and the operator, or "" for the other templates.
-async function purgeSharedCopies(p: Proposal, ctx: ApplyContext, onStage: (line: string) => void): Promise<string> {
-  if (p.template !== "share-page-cache") return ""
-  onStage(`Purging ${p.domain}'s page cache`)
-  const why = ctx.purgePageCache ? await ctx.purgePageCache().catch((e: Error) => e.message) : "SpinupTUI couldn't reach SpinupWP"
-  if (why === null) return " Its page cache was purged."
-  return ` Its page cache still holds the shared copies (${why.replace(/\.$/, "")}): purge ${p.domain}'s page cache in SpinupWP.`
-}
+// JSON and Markdown requests can be answered with them until they expire. An
+// operator's rollback can purge the cache. That's a real cost on a busy server,
+// so it's their choice, and a rollback Samurai makes by itself never does it.
+export const leavesSharedCopies = (p: Pick<Proposal, "template">) => p.template === "share-page-cache"
+export const PURGE_CHOICE = [
+  "Purging the page cache empties all of it: every page is rendered again the next time it's asked for, which can load a busy server heavily until the cache refills.",
+  "Keeping it means JSON and Markdown requests may get a page's shared HTML copy until that copy expires or is purged.",
+]
 
 async function git(dir: string, ...args: string[]): Promise<{ code: number; out: string }> {
   const named = await (async () => {
@@ -484,8 +535,8 @@ export async function applyProposal(id: string, hash: string, todo: Todo | undef
   }
   if (p.template === "share-page-cache") {
     onStage("Checking the page cache")
-    const why = await cantShare(p.domain, ctx.fetcher)
-    if (why) return { ok: false, reason: "invalid_fix", message: `Samurai won't apply ${p.todoId}'s fix: ${why}` }
+    const why = await cantShare(p.domain, ctx.fetcher, p.pages)
+    if (why) return why.reason === "invalid_fix" ? { ...why, message: `Samurai won't apply ${p.todoId}'s fix: ${why.message}` } : why
   }
 
   onStage(`Checking ${p.domain} from outside, before`)
@@ -508,15 +559,16 @@ export async function applyProposal(id: string, hash: string, todo: Todo | undef
   if (bad.length) {
     onStage("A check failed: rolling back")
     const back = await writeAndDeploy(p.domain, ctx.target, p.previous, `Samurai: roll back ${p.todoId}, a check failed (proposal ${p.id})`)
-    if (back.ok && p.template === "share-page-cache") await (ctx.sleep ?? Bun.sleep)(SETTLE_MS.first)
-    const purged = back.ok ? await purgeSharedCopies(p, ctx, onStage) : ""
+    // The rule was live for seconds. Emptying the whole cache over that would
+    // do more harm, above all when the check failed because the server is busy.
+    const left = back.ok && leavesSharedCopies(p) ? " A few shared copies may remain in its page cache until they expire." : ""
     const why = bad.map((b) => `${b.label}: expected ${b.expected}, got ${b.got}`).join("; ")
     const failed: Proposal = { ...p, status: "failed", commit: w.commit, verification, error: `verification failed: ${why}${back.ok ? "" : `; the rollback failed too: ${back.message}`}` }
     saveProposal(failed, ctx.dir)
-    appendEvent(p.todoId, { event: "comment", text: `Samurai applied ${p.template} (proposal ${p.id}), but a check from outside failed (${why}), so it rolled it back${back.ok ? "" : ` — and the rollback failed: ${back.message}`}.${purged}` } as never, ctx.by, now(), ctx.ledgerPath)
+    appendEvent(p.todoId, { event: "comment", text: `Samurai applied ${p.template} (proposal ${p.id}), but a check from outside failed (${why}), so it rolled it back${back.ok ? "" : ` — and the rollback failed: ${back.message}`}.${left}` } as never, ctx.by, now(), ctx.ledgerPath)
     await recordBoth(`samurai: ${p.todoId} rolled back (${p.id})`, `todos: ${p.todoId} samurai rolled back`, ctx)
-    await ctx.page?.(`Samurai rolled back ${p.todoId} on ${p.domain}: ${why}.${back.ok ? "" : ` The rollback failed: ${back.message}`}${purged}`).catch(() => {})
-    return { ok: false, reason: back.ok ? "verify_failed" : "rollback_failed", message: back.ok ? `A check failed, so Samurai rolled the change back: ${why}.${purged}` : `A check failed and the rollback failed too: ${back.message}. Check ${p.domain} now.`, proposal: failed, verification, rolledBack: back.ok }
+    await ctx.page?.(`Samurai rolled back ${p.todoId} on ${p.domain}: ${why}.${back.ok ? "" : ` The rollback failed: ${back.message}`}${left}`).catch(() => {})
+    return { ok: false, reason: back.ok ? "verify_failed" : "rollback_failed", message: back.ok ? `A check failed, so Samurai rolled the change back: ${why}.${left}` : `A check failed and the rollback failed too: ${back.message}. Check ${p.domain} now.`, proposal: failed, verification, rolledBack: back.ok }
   }
 
   const applied: Proposal = { ...p, status: "applied", appliedAt: now().toISOString(), commit: w.commit, verification }
@@ -550,12 +602,24 @@ export async function rollbackProposal(id: string, ctx: ApplyContext, onStage: (
   if (!w.ok) return { ok: false, reason: "deploy_failed", message: `nginx refused the change, so the rule is still in place: ${w.message}` }
   await (ctx.sleep ?? Bun.sleep)(SETTLE_MS.first)
   const verification = [judge(home, await probe(p.domain, "/", BROWSER_UA, ctx.fetcher), before)]
-  const purged = await purgeSharedCopies(p, ctx, onStage)
   const rolled: Proposal = { ...p, status: "rolled-back", rolledBackAt: now().toISOString() }
   saveProposal(rolled, ctx.dir)
-  appendEvent(p.todoId, { event: "fix-rolled-back", proposal: p.id, text: `Rolled back Samurai's ${p.template} (proposal ${p.id}).${purged}` } as never, ctx.by, now(), ctx.ledgerPath)
+  appendEvent(p.todoId, { event: "fix-rolled-back", proposal: p.id, text: `Rolled back Samurai's ${p.template} (proposal ${p.id}).${leavesSharedCopies(p) ? " Its page cache may still hold shared copies." : ""}` } as never, ctx.by, now(), ctx.ledgerPath)
   await recordBoth(`samurai: ${p.todoId} rolled back (${p.id})`, `todos: ${p.todoId} samurai fix rolled back`, ctx)
-  return { ok: true, proposal: rolled, verification, ...(purged ? { note: purged.trim() } : {}) }
+  if (!leavesSharedCopies(p)) return { ok: true, proposal: rolled, verification }
+
+  // The rollback is on record before the purge, which can take minutes and may
+  // be interrupted.
+  let note: string
+  if (ctx.keepCache) note = `${p.domain}'s page cache was kept, so it may still hold shared copies until they expire.`
+  else {
+    onStage(`Purging ${p.domain}'s page cache`)
+    const why = ctx.purgePageCache ? await ctx.purgePageCache().catch((e: Error) => e.message) : "SpinupTUI couldn't reach SpinupWP"
+    note = why === null ? `${p.domain}'s page cache was purged.` : `${p.domain}'s page cache may still hold shared copies (${why.replace(/\.$/, "")}). Check it in SpinupWP, and purge it there if needed.`
+  }
+  appendEvent(p.todoId, { event: "comment", text: note } as never, ctx.by, now(), ctx.ledgerPath)
+  if (!ctx.ledgerPath) await commitLedger(`todos: ${p.todoId} page cache after rollback`)
+  return { ok: true, proposal: rolled, verification, note }
 }
 
 export const latestProposalFor = (todoId: string, dir?: string): Proposal | null => listProposals(dir).filter((p) => p.todoId === todoId).at(-1) ?? null

@@ -22,7 +22,7 @@ import { loadConfig } from "../../config.ts"
 import { beaconFromConfig, beaconSend } from "../../lib/beacon.ts"
 import { operator } from "../../lib/todoActions.ts"
 import { readLedger, type Todo } from "../../lib/todos.ts"
-import { applyProposal, latestProposalFor, propose, rollbackProposal, type CheckResult, type Proposal } from "../../lib/samurai/fix.ts"
+import { applyProposal, latestProposalFor, leavesSharedCopies, propose, PURGE_CHOICE, rollbackProposal, type CheckResult, type Proposal } from "../../lib/samurai/fix.ts"
 import { keyPath, SAMURAI_FILE } from "../../lib/samurai/setup.ts"
 import { purgePageCache } from "../../lib/samurai/pageCache.ts"
 import { render } from "../../lib/samurai/templates.ts"
@@ -117,14 +117,14 @@ export function SamuraiFix() {
       if (!t) return
       const page = async (text: string) => void (await beaconSend(beaconFromConfig(loadConfig()), text))
       const fresh = readLedger().items.get(p.todoId)
-      const { r, lines } = await withLines((add) => applyProposal(p.id, p.hash, fresh, { target: t, by: operator(), page, ...purge }, add))
+      const { r, lines } = await withLines((add) => applyProposal(p.id, p.hash, fresh, { target: t, by: operator(), page }, add))
       if (!live.current) return
       if (r.ok) setPhase({ at: "result", ok: true, title: " Applied ", message: `${p.todoId} is fixed and marked done. Every check from outside passed. Press u on it to roll it back.`, verification: r.verification, lines })
       else setPhase({ at: "result", ok: false, title: r.reason === "verify_failed" ? " Rolled back " : " Not applied ", message: r.message, remedy: r.remedy, verification: r.verification ?? [], lines })
     })()
   }
 
-  const rollback = (p: Proposal) => {
+  const rollback = (p: Proposal, keepCache: boolean) => {
     void (async () => {
       if (isDevMode()) {
         const { lines } = await withLines(async (add) => {
@@ -139,7 +139,7 @@ export function SamuraiFix() {
       }
       const t = target()
       if (!t) return
-      const { r, lines } = await withLines((add) => rollbackProposal(p.id, { target: t, by: operator(), ...purge }, add))
+      const { r, lines } = await withLines((add) => rollbackProposal(p.id, { target: t, by: operator(), ...purge, keepCache }, add))
       if (!live.current) return
       if (r.ok) setPhase({ at: "result", ok: true, title: " Rolled back ", message: `${p.todoId}'s rule is out and the to-do is open again.${r.note ? ` ${r.note}` : ""}`, verification: r.verification, lines })
       else setPhase({ at: "result", ok: false, title: " Not rolled back ", message: r.message, remedy: r.remedy, verification: r.verification ?? [], lines })
@@ -150,9 +150,11 @@ export function SamuraiFix() {
     const name = key.name ?? ""
     if (busy) return // a push half done is worse than a few seconds' wait
     if (name === "escape" || name === "q") return close()
-    if (name !== "y") return
-    if (phase.at === "review") apply(phase.proposal)
-    else if (phase.at === "confirm-rollback") rollback(phase.proposal)
+    if (phase.at === "review" && name === "y") apply(phase.proposal)
+    else if (phase.at === "confirm-rollback") {
+      const choose = leavesSharedCopies(phase.proposal)
+      if (name === "y" || (choose && name === "k")) rollback(phase.proposal, name === "k")
+    }
   })
 
   if (!todo) return null
@@ -161,9 +163,11 @@ export function SamuraiFix() {
     phase.at === "review"
       ? [{ key: "y", label: "apply it" }, { key: "esc", label: "cancel" }]
       : phase.at === "confirm-rollback"
-        ? [{ key: "y", label: "roll it back" }, { key: "esc", label: "cancel" }]
+        ? leavesSharedCopies(phase.proposal)
+          ? [{ key: "y", label: "roll back and purge" }, { key: "k", label: "roll back, keep cache" }, { key: "esc", label: "cancel" }]
+          : [{ key: "y", label: "roll it back" }, { key: "esc", label: "cancel" }]
         : busy
-          ? [{ key: "…", label: "working: this takes under a minute" }]
+          ? [{ key: "…", label: todo.fix?.template === "share-page-cache" ? "working: this can take a few minutes" : "working: this takes under a minute" }]
           : [{ key: "esc", label: "close" }]
 
   return (
@@ -214,7 +218,9 @@ export function SamuraiFix() {
             <box style={{ height: 1 }} />
             <text content={`It goes through the gate like any change (nginx -t, then reload), Samurai checks the home page still answers, and ${p.todoId} opens again.`} fg={theme.textDim} />
             <box style={{ height: 1 }} />
-            <text content="Press y to roll it back · Esc to cancel" fg={theme.textFaint} wrapMode="none" />
+            {leavesSharedCopies(p) && PURGE_CHOICE.map((l, i) => <text key={`c${i}`} content={`· ${l}`} fg={i === 0 ? theme.warn : theme.textDim} />)}
+            {leavesSharedCopies(p) && <box style={{ height: 1 }} />}
+            <text content={leavesSharedCopies(p) ? "y roll back and purge the cache · k roll back and keep it · Esc to cancel" : "Press y to roll it back · Esc to cancel"} fg={theme.textFaint} wrapMode="none" />
           </box>
         </Panel>
       )
